@@ -24,3 +24,16 @@ CSRF puede enviarse como el header indicado por `/api/csrf` o como campo de form
 
 `GET /api/nna/capacidades` es público. `POST /api/nna/comunicaciones` requiere sesión anónima, HTTPS, CSRF, `Idempotency-Key`, campos declarados y aviso; no admite identidad CU aportada por el cliente. Estado y comprobante bajo `/api/nna/comunicaciones/{id}` requieren la sesión originadora. No hay listado ciudadano. [Contrato y errores](../contratos/comunicacion-nna-v2.0.md), [habilitación exclusivamente local](FORMULARIO_NNA_PROVISIONAL.md). El DTO adulto de la API inicial no se amplía con campos NNA. Nuevos ingresos adultos también vinculan estado/comprobante a su sesión. No se restaura ninguna entrega al recargar.
 
+
+# Ampliación 27-11-2026 · antecedentes complementarios (contrato, implementación en A04)
+
+[Contrato 1.0](../contratos/antecedentes-complementarios-v1.0.md) acordado con SIGER 0.9.1 (gate A00). **Implementación en A04; estas rutas aún no existen.** La función nace apagada (`formulario.antecedentes.habilitado=false`) y no arranca encendida sin ClaveÚnica aprobada.
+
+| Método/ruta | Autorización | Contrato |
+|---|---|---|
+| POST `/integracion/v3/antecedentes/invitaciones` | Bearer de integración + `X-Siger-Clave` y `X-Siger-Firma` (Ed25519 de SIGER sobre `SIGER-INVITACION-v1\n` + cuerpo exacto) | Crea una invitación (huella del token, RUN esperado, texto solicitado, vencimiento, folio). 201/200 idempotente; 409 conflicto o `publicId` revocado; 400 lectura estricta; 401; 403 firma o clave; 503 apagado. |
+| POST `/integracion/v3/antecedentes/invitaciones/{publicId}/revocacion` | Igual | Revoca; 200 siempre, también para un `publicId` desconocido (queda REVOCADA y una creación posterior responde 409). |
+| GET `/antecedentes` | Pública | Página estática; lee el token del fragmento (`#`), lo canjea y limpia la URL. |
+| POST `/api/antecedentes/canje` y aporte | Sesión ClaveÚnica + CSRF | Canje del token y una sola entrega (texto y adjuntos) con RUN coincidente; mensajes genéricos. |
+
+La entrega viaja como versión documental `ANT-1.0` por `/integracion/v3/formulario-completo/entregas`, solo para un consumidor que la pida en `X-Formulario-Versiones`.
