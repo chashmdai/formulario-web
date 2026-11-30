@@ -92,6 +92,7 @@ Las Comunicaciones recibidas permanecen en custodia durable, pendientes de regis
 | Identificación nacional o extranjera, contactos y preferencias de tratamiento. | Documentos completos 1.0/1.1, hashes SHA-256 y firmas Ed25519. |
 | Documentos y multimedia inspeccionados, revisión y correcciones antes del envío. | Reserva PULL, descarga, reintentos y confirmación mediante ACK firmado. |
 | Comprobante digital firmado; interfaz adaptable a móviles y escritorio. | En SIGER: COMMIT previo al ACK, folio COM y custodia definitiva; validación física pendiente. |
+| Aporte de antecedentes complementarios solicitados por SIGER: enlace personal, ingreso solo con ClaveÚnica y una entrega (apagado por defecto). | Invitaciones firmadas por SIGER y entrega `ANT-1.0` por la misma cola PULL/ACK ([contrato](contratos/antecedentes-complementarios-v1.0.md)). |
 
 Las notificaciones institucionales por correo corresponden a SIGER; Microsoft Graph no es una dependencia del Formulario.
 

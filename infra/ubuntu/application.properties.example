@@ -63,6 +63,10 @@ formulario.multimedia.directorio=/var/lib/formulario
 formulario.multimedia.antivirus-socket=/ipc/antivirus/clamd.sock
 formulario.multimedia.antivirus-config=/run/config/clamd.conf
 formulario.multimedia.inspector-socket=/ipc/inspector/inspector.sock
+# Antecedentes complementarios (SIGER 0.9.1, contrato antecedentes-complementarios-v1.0). Apagado por defecto (D65):
+# encenderlo exige ClaveÚnica con callback-approved, formulario.habilitado y formulario.multimedia.habilitada, y lo
+# hace el responsable con ClaveÚnica certificada; sin eso el arranque se rechaza.
+# formulario.antecedentes.habilitado=false
 formulario.multimedia.cuota-global=10GB
 formulario.multimedia.minimo-libre=2GB
 # Reservas activas por origen confiable (HMAC del origen de inicio del recorrido; IPv6 /64).

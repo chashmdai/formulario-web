@@ -8,7 +8,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static cl.nexbyte.siger.formulario.IdentificacionCiudadana.*;
 
 /** Documento completo para un consumidor ampliado; nunca se introduce en la cola histórica V3. */
-public record EntregaFormulario(Contenido comunicacion,String sha256,String huellaProcedencia,ComprobanteDigital custodia) {
+public record EntregaFormulario(Contenido comunicacion,String sha256,String huellaProcedencia,ComprobanteDigital custodia) implements DocumentoCompleto {
     public record Contenido(String version,UUID id,UUID recorridoId,Tipo tipo,Instant recibidaEn,String avisoVersion,
             boolean aceptaCanalDigital,DatosFormulario datos,List<Persona> personas,List<AdjuntosFormulario.Descriptor> adjuntos) {
         public Contenido {personas=List.copyOf(personas);adjuntos=List.copyOf(adjuntos);}
@@ -31,5 +31,12 @@ public record EntregaFormulario(Contenido comunicacion,String sha256,String huel
         if(r==null||!r.equals(ack.registro())||!r.operacionPublicaId().equals(comunicacion.id())||!r.sha256().equals(sha256)||!r.huellaProcedencia().equals(huellaProcedencia)
                 ||!(comunicacion.tipo()==Tipo.NNA?"FORMULARIO_WEB_NNA":"FORMULARIO_WEB_PUBLICO").equals(r.canalOrigen()))throw new IllegalArgumentException("ACK no corresponde a comunicación completa");
     }
+    @Override public String version(){return comunicacion.version();}
+    @Override public UUID id(){return comunicacion.id();}
+    @Override public Instant recibidaEn(){return comunicacion.recibidaEn();}
+    @Override public String avisoVersion(){return comunicacion.avisoVersion();}
+    @Override public List<AdjuntosFormulario.Descriptor> adjuntos(){return comunicacion.adjuntos();}
+    @Override public UUID recorridoId(){return comunicacion.recorridoId();}
+    @Override public boolean conDiscrepancias(){return comunicacion.personas().stream().anyMatch(p->!p.discrepancias().isEmpty());}
     @Override public String toString(){return "EntregaFormulario[protegida]";}
 }

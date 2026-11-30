@@ -162,6 +162,14 @@ class ClaveUnicaFlowTest {
         assertThat(java.util.Collections.list(session.getAttributeNames())).doesNotContain("SPRING_SECURITY_SAVED_REQUEST", "org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository.AUTHORIZED_CLIENTS");
     }
     @Test void stateIsDynamic() throws Exception { assertThat(initiate().state()).isNotEqualTo(initiate().state()); }
+    @Test void aporteDeAntecedentesVuelveASuPaginaTrasClaveUnicaSinDatosEnLaUrl() throws Exception {
+        Login login = initiate();
+        login.session().setAttribute(cl.nexbyte.siger.antecedentes.SesionAntecedentes.CANJE, cl.nexbyte.siger.antecedentes.SesionAntecedentes.NINGUNA);
+        var result = callback(login);
+        assertThat(result.getResponse().getRedirectedUrl()).isEqualTo("http://localhost:5173/antecedentes");
+        assertThat(((MockHttpSession) result.getRequest().getSession(false)).getAttribute(cl.nexbyte.siger.antecedentes.SesionAntecedentes.CANJE))
+                .isEqualTo(cl.nexbyte.siger.antecedentes.SesionAntecedentes.NINGUNA);
+    }
     @Test void wrongStateAndMissingSessionNeverExchangeCode() throws Exception {
         Login login = initiate();
         mvc.perform(get("/redirect").session(login.session()).param("code", "test-code").param("state", "forged"))

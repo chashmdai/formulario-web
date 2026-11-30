@@ -33,7 +33,7 @@ public final class CicloVidaCustodia {
     public record Resultado(int revisadas, int liberadas, int bloqueadas) {}
     private final BaseJdbc db;
     private final AlmacenPrivado store;
-    public interface Prueba {void verificar(EntregaFormulario entrega,RegistroInstitucional ack)throws IOException;}
+    public interface Prueba {void verificar(DocumentoCompleto entrega,RegistroInstitucional ack)throws IOException;}
     private Prueba prueba;
     private int batch=1000;
     public CicloVidaCustodia lotesAcotados(int max){if(max<1||max>1000)throw new IllegalArgumentException("Lote inválido");batch=max;return this;}
@@ -65,23 +65,23 @@ public final class CicloVidaCustodia {
     private void enabled() { if (!policy.eliminar()) throw new IllegalStateException("Eliminación deshabilitada"); }
     private String digest(String value) { return CanonFormulario.huella("CICLO_VIDA_LOCAL", value, mapper); }
     private Map<String,Object> submission(UUID id) { return db.sql.queryForMap("SELECT * FROM citizen_submission WHERE id=?",id.toString()); }
-    private EntregaFormulario verified(UUID id, Map<String,Object> row) {
-        var e=mapper.readValue(row.get("body").toString(),EntregaFormulario.class); e.validar(publicKeys,mapper);
-        if (!id.equals(e.comunicacion().id()) || !"CONFIRMADA".equals(row.get("state")) || row.get("ack")==null)
+    private DocumentoCompleto verified(UUID id, Map<String,Object> row) {
+        var e=DocumentoCompleto.leer(row.get("body").toString(),mapper); e.validar(publicKeys,mapper);
+        if (!id.equals(e.id()) || !"CONFIRMADA".equals(row.get("state")) || row.get("ack")==null)
             throw new IllegalArgumentException("Transferencia no confirmada");
         e.validarRegistro(mapper.readValue(row.get("ack").toString(),RegistroInstitucional.class),institutionalKeys,mapper);
         return e;
     }
     private Map<String,Object> lifecycle(UUID id) { return db.sql.queryForMap("SELECT * FROM custody_lifecycle WHERE submission_id=?",id.toString()); }
 
-    private void sinDiscrepancias(EntregaFormulario e)throws IOException {
-        if(!policy.independiente() && e.comunicacion().personas().stream().anyMatch(p->!p.discrepancias().isEmpty()))
+    private void sinDiscrepancias(DocumentoCompleto e)throws IOException {
+        if(!policy.independiente() && e.conDiscrepancias())
             throw new IOException("Discrepancias pendientes; conservar");
     }
-    private String evidencia(EntregaFormulario e,String ackHash,long firstAck) {
+    private String evidencia(DocumentoCompleto e,String ackHash,long firstAck) {
         return policy.independiente()
-            ?CanonFormulario.huella("CUSTODIA_Y_RESTAURACION",List.of(e.sha256(),ackHash,e.comunicacion().adjuntos()),mapper)
-            :CanonFormulario.huella("ACK_RETENCION_LIMITADA_APROBADA_1",List.of(e.sha256(),ackHash,firstAck,policy.aprobacion(),e.comunicacion().adjuntos()),mapper);
+            ?CanonFormulario.huella("CUSTODIA_Y_RESTAURACION",List.of(e.sha256(),ackHash,e.adjuntos()),mapper)
+            :CanonFormulario.huella("ACK_RETENCION_LIMITADA_APROBADA_1",List.of(e.sha256(),ackHash,firstAck,policy.aprobacion(),e.adjuntos()),mapper);
     }
 
     /** Solo fechas del servidor. Sin fecha histórica: observar ahora, nunca usar la fecha declarada en el ACK. */
@@ -127,9 +127,9 @@ public final class CicloVidaCustodia {
                 if(archive==null && prueba==null)throw new IOException("Falta verificación independiente");
                 if(prueba!=null)prueba.verificar(e,mapper.readValue(row.get("ack").toString(),RegistroInstitucional.class));
             }
-            var attachments=db.sql.queryForList("SELECT * FROM citizen_attachment WHERE journey_id=?",e.comunicacion().recorridoId().toString());
-            if(attachments.size()!=e.comunicacion().adjuntos().size())throw new IOException("Referencias discrepantes");
-            for(var d:e.comunicacion().adjuntos()) {
+            var attachments=db.sql.queryForList("SELECT * FROM citizen_attachment WHERE journey_id=?",e.recorridoId().toString());
+            if(attachments.size()!=e.adjuntos().size())throw new IOException("Referencias discrepantes");
+            for(var d:e.adjuntos()) {
                 var a=attachments.stream().filter(v->d.id().toString().equals(v.get("id"))).findFirst().orElseThrow(()->new IOException("Adjunto no corresponde"));
                 if(!d.sha256().equals(a.get("sha256"))||d.tamanio()!=number(a,"size_bytes")||!d.nombre().equals(a.get("name"))||!d.tipo().equals(a.get("media_type")))
                     throw new IOException("Metadatos discrepantes");
@@ -208,7 +208,7 @@ public final class CicloVidaCustodia {
         checkpoint.accept("RETIRANDO",id);
         // Otra instancia puede haber terminado y minimizado durante la espera; no reconstruir datos retirados.
         if(Boolean.TRUE.equals(submission(id).get("content_retired")))return;
-        for(var d:e.comunicacion().adjuntos()) retire(d.id(),e.comunicacion().recorridoId(),id,motivoRetirada());
+        for(var d:e.adjuntos()) retire(d.id(),e.recorridoId(),id,motivoRetirada());
         if(db.sql.update("UPDATE custody_lifecycle SET phase='LIBERADA',last_error=NULL WHERE submission_id=? AND phase='RETIRANDO'",id.toString())==1)
             db.event("ALMACENAMIENTO",id.toString(),"COPIA_TRANSITORIA_LIBERADA");
     }
@@ -287,8 +287,8 @@ public final class CicloVidaCustodia {
                     if(minimal.archivos().stream().anyMatch(d->id.equals(d.id())))referenced=true;
                     continue;
                 }
-                var e=mapper.readValue(received.get("body").toString(),EntregaFormulario.class); e.validar(publicKeys,mapper);
-                if(e.comunicacion().adjuntos().stream().anyMatch(d->id.equals(d.id()))) referenced=true;
+                var e=DocumentoCompleto.leer(received.get("body").toString(),mapper); e.validar(publicKeys,mapper);
+                if(e.adjuntos().stream().anyMatch(d->id.equals(d.id()))) referenced=true;
             }
             if(referenced) continue; // una referencia perdida no autoriza eliminación
             total++;

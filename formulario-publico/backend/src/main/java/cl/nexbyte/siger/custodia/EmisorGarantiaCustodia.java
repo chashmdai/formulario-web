@@ -39,9 +39,9 @@ public final class EmisorGarantiaCustodia {
   var p=metadata(primary,id);var r=metadata(restored,id);var context=verifyMetadata(p,queue,publicKeys,institution,mapper);
   if(!id.equals(context.id())||!context.equals(verifyMetadata(r,queue,publicKeys,institution,mapper)))throw new IOException("Restauración de contenido completo discrepante");
   if(queue.equals("COMPLETO")) {
-   var e=mapper.readValue(p.get("body").toString(),EntregaFormulario.class);
-   if(primary.queryForObject("SELECT COUNT(*) FROM institution_document WHERE operation_id=? AND origin='INGRESO_CIUDADANO'",Integer.class,id.toString())!=e.comunicacion().adjuntos().size()||restored.queryForObject("SELECT COUNT(*) FROM institution_document WHERE operation_id=? AND origin='INGRESO_CIUDADANO'",Integer.class,id.toString())!=e.comunicacion().adjuntos().size())throw new IOException("Manifiesto incompleto");
-   for(var d:e.comunicacion().adjuntos()){var x=original(primary,a,id,context.comunicacionId(),d);var y=original(restored,b,id,context.comunicacionId(),d);if(Files.isSameFile(x,y))throw new IOException("Copias no independientes");}
+   var e=DocumentoCompleto.leer(p.get("body").toString(),mapper);
+   if(primary.queryForObject("SELECT COUNT(*) FROM institution_document WHERE operation_id=? AND origin='INGRESO_CIUDADANO'",Integer.class,id.toString())!=e.adjuntos().size()||restored.queryForObject("SELECT COUNT(*) FROM institution_document WHERE operation_id=? AND origin='INGRESO_CIUDADANO'",Integer.class,id.toString())!=e.adjuntos().size())throw new IOException("Manifiesto incompleto");
+   for(var d:e.adjuntos()){var x=original(primary,a,id,context.comunicacionId(),d);var y=original(restored,b,id,context.comunicacionId(),d);if(Files.isSameFile(x,y))throw new IOException("Copias no independientes");}
   }
   // Revalidar el registro después de las lecturas; ninguna transacción provisional acredita custodia.
   if(!context.equals(verifyMetadata(metadata(primary,id),queue,publicKeys,institution,mapper))||!context.equals(verifyMetadata(metadata(restored,id),queue,publicKeys,institution,mapper)))throw new IOException("Cambio concurrente en archivo");

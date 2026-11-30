@@ -90,9 +90,9 @@ public final class CustodiaTransitoria implements AutoCloseable {
    var life=db.sql.queryForMap("SELECT * FROM custody_lifecycle WHERE submission_id=? FOR UPDATE",id.toString());
    if(!policy.coincide(life)||!"LIBERADA".equals(life.get("phase"))||Boolean.TRUE.equals(life.get("hold_active")))throw new IllegalStateException("Custodia no liberable");
    try{if(policy.independiente())guarantees.comprobar(r.get("body").toString(),r.get("ack").toString(),"COMPLETO");}catch(IOException e){throw new IllegalStateException("Conservar payload");}
-   var e=mapper.readValue(r.get("body").toString(),EntregaFormulario.class);e.validar(publicKeys,mapper);var ack=mapper.readValue(r.get("ack").toString(),RegistroInstitucional.class);e.validarRegistro(ack,institution,mapper);
+   var e=DocumentoCompleto.leer(r.get("body").toString(),mapper);e.validar(publicKeys,mapper);var ack=mapper.readValue(r.get("ack").toString(),RegistroInstitucional.class);e.validarRegistro(ack,institution,mapper);
    if(db.sql.queryForObject("SELECT COUNT(*) FROM citizen_attachment WHERE journey_id=? AND bytes_retired=FALSE",Integer.class,journey.toString())!=0)throw new IllegalStateException("Bytes pendientes");
-   var files=e.comunicacion().adjuntos().stream().map(a->new ReciboMinimo.Archivo(a.id(),a.tamanio(),a.sha256())).toList();
+   var files=e.adjuntos().stream().map(a->new ReciboMinimo.Archivo(a.id(),a.tamanio(),a.sha256())).toList();
    var minimum=new ReciboMinimo.Contenido(id,journey,"COMPLETO",e.custodia(),ack,files);
    String sealed=mapper.writeValueAsString(FirmaOperativa.firmar(minimum,ReciboMinimo.DOMAIN,keyId,signer,mapper));
    ReciboMinimo.validar(sealed,id,publicKeys,institution,mapper);

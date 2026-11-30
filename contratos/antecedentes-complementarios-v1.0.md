@@ -97,6 +97,11 @@ entrega sigue su curso; SIGER decide al recibirla (D63).
 4. Lectura estricta (sección 1) y reglas de cada campo: **400**. En la revocación, `publicId` distinto del de la ruta:
    **400**.
 
+Precisión (gate A04, sin cambio de versión): el orden anterior rige con la integración abierta. Con toda la integración
+cerrada (`publico.integracion.habilitada=false`), el filtro compartido de `/integracion/**` del Formulario responde
+**503** antes de mirar el Bearer, como en el resto de la integración; SIGER lo trata igual que cualquier 5xx
+(reintentable).
+
 ### 2.4 Respuestas
 
 | Caso | Creación | Revocación |

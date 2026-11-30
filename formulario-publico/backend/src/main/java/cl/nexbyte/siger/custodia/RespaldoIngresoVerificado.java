@@ -22,7 +22,7 @@ public final class RespaldoIngresoVerificado {
   ArchivoAgente.ruta(p);ArchivoAgente.permisos(p);
   if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.size(p)!=d.tamanio()||!ArchivoAgente.huella(p).equals(d.sha256()))throw new IOException("Original restaurado no íntegro");return p;
  }
- private static List<AdjuntosFormulario.Descriptor> files(Paquete snapshot,String queue,JsonMapper mapper){return queue.equals("COMPLETO")?mapper.readValue(snapshot.registro().get("body").toString(),EntregaFormulario.class).comunicacion().adjuntos():List.of();}
+ private static List<AdjuntosFormulario.Descriptor> files(Paquete snapshot,String queue,JsonMapper mapper){return queue.equals("COMPLETO")?DocumentoCompleto.leer(snapshot.registro().get("body").toString(),mapper).adjuntos():List.of();}
  private static GarantiaCustodia.Contexto verify(Paquete snapshot,Path root,UUID id,String queue,Map<String,PublicKey> pub,Map<String,PublicKey> inst,JsonMapper mapper)throws IOException{
   var c=EmisorGarantiaCustodia.verifyMetadata(snapshot.registro(),queue,pub,inst,mapper);if(!id.equals(c.id()))throw new IOException("Paquete de otra Comunicación");var descriptors=files(snapshot,queue,mapper);
   if(snapshot.documentos().size()!=descriptors.size())throw new IOException("Manifiesto de restauración incompleto");

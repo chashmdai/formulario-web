@@ -52,9 +52,35 @@ public final class RecorridosJdbc {
             """,id.toString(),session,tipo.name(),aviso,acepta,now,expires,bucket(address));
         return new Recorrido(id,tipo,aviso,acepta,"BORRADOR",Instant.ofEpochMilli(expires));
     }
-    public Recorrido consultar(UUID id,String session) {return recorrido(fila(id,session,false));}
+    /** Consulta de propiedad para cargas y adjuntos: admite también el recorrido de un aporte de antecedentes. */
+    public Recorrido consultar(UUID id,String session) {return recorrido(filaPropia(id,session,false));}
     // Solo dentro de la transacción de custodia/adjuntos; comparte el lock con las declaraciones.
-    public Recorrido bloquearBorrador(UUID id,String session) {var row=fila(id,session,true);editable(row);return recorrido(row);}
+    public Recorrido bloquearBorrador(UUID id,String session) {var row=filaPropia(id,session,true);editable(row);return recorrido(row);}
+    /** Recorrido propio de un aporte de antecedentes complementarios (contrato antecedentes-complementarios-v1.0, 3). */
+    public static final String ANTECEDENTE="ANTECEDENTE";
+    /** Sin personas ni declaraciones: solo cargas y adjuntos. Aviso de adultos, ya aceptado al iniciar el aporte. */
+    public UUID iniciarAntecedente(String session,String address) {
+        capacidad();validarSession(session);limitar(address,true);
+        var id=UUID.randomUUID();long now=clock.millis(),expires=now+Duration.ofHours(4).toMillis();
+        db.sql.update("""
+            INSERT INTO citizen_journey(id,owner_session,kind,notice_version,accepted_channel,state,
+                query_count,created_ms,expires_ms,media_origin_ref)
+            VALUES(?,?,?,?,TRUE,'BORRADOR',0,?,?,?)
+            """,id.toString(),session,ANTECEDENTE,avisoAdulto,now,expires,bucket(address));
+        return id;
+    }
+    /** Lock de un recorrido de antecedentes en borrador; cualquier otro recorrido responde 404. */
+    public void bloquearAntecedente(UUID id,String session) {
+        var row=filaPropia(id,session,true);if(!ANTECEDENTE.equals(row.get("kind")))throw new FalloTecnico(404);editable(row);
+    }
+    /** Recorrido ordinario (adulto o NNA) de la sesión; un recorrido de antecedentes responde 404. */
+    public void exigirOrdinario(UUID id,String session) {fila(id,session,false);}
+    private Recorrido ordinario(UUID id,String session) {return recorrido(fila(id,session,false));}
+    /** El recorrido de antecedentes sigue vigente en borrador para su sesión. */
+    public boolean antecedenteAbierto(UUID id,String session) {
+        try{var row=filaPropia(id,session,false);return ANTECEDENTE.equals(row.get("kind"))&&"BORRADOR".equals(row.get("state"));}
+        catch(FalloTecnico missing){return false;}
+    }
     void recibida(UUID id,String session) {
         bloquearBorrador(id,session);
         if(db.sql.update("UPDATE citizen_journey SET state='RECIBIDO' WHERE id=? AND state='BORRADOR'",id.toString())!=1)throw new FalloTecnico(409);
@@ -67,7 +93,11 @@ public final class RecorridosJdbc {
         // Confirmar primero: el minimizador toma gate de almacén antes del lock SQL del recorrido.
         if(changed)minimizacionCancelada.accept(id);
     }
+    /** Guarda central: las operaciones ordinarias (personas, identificación, declaración, recepción) nunca abren un recorrido de antecedentes. */
     private Map<String,Object> fila(UUID id,String session,boolean lock) {
+        var row=filaPropia(id,session,lock);if(ANTECEDENTE.equals(row.get("kind")))throw new FalloTecnico(404);return row;
+    }
+    private Map<String,Object> filaPropia(UUID id,String session,boolean lock) {
         validarSession(session);if(id==null)throw new FalloTecnico(404);
         var rows=db.sql.queryForList("SELECT * FROM citizen_journey WHERE id=? AND owner_session=?"+(lock?" FOR UPDATE":""),id.toString(),session);
         if(rows.isEmpty()||((Number)rows.getFirst().get("expires_ms")).longValue()<=clock.millis()||Set.of("CANCELADO","MINIMIZADO").contains(rows.getFirst().get("state")))throw new FalloTecnico(404);
@@ -75,7 +105,7 @@ public final class RecorridosJdbc {
     }
     private static Recorrido recorrido(Map<String,Object> row) {
         var accepted=row.get("accepted_channel");
-        return new Recorrido(UUID.fromString(row.get("id").toString()),Tipo.valueOf(row.get("kind").toString()),row.get("notice_version").toString(),
+        return new Recorrido(UUID.fromString(row.get("id").toString()),ANTECEDENTE.equals(row.get("kind"))?null:Tipo.valueOf(row.get("kind").toString()),row.get("notice_version").toString(),
             accepted instanceof Boolean b?b:((Number)accepted).intValue()!=0,row.get("state").toString(),Instant.ofEpochMilli(((Number)row.get("expires_ms")).longValue()));
     }
     private static void editable(Map<String,Object> journey) {if(!"BORRADOR".equals(journey.get("state")))throw new FalloTecnico(409);}
@@ -98,7 +128,7 @@ public final class RecorridosJdbc {
      * y responde {@link #DERIVADO_ADULTO}. Sin efecto en recorridos adultos o sin antecedentes SRCEI.
      */
     public void exigirVigenciaNna(UUID journey,String session) {
-        var kind=consultar(journey,session).tipo();if(kind!=Tipo.NNA)return;
+        var kind=ordinario(journey,session).tipo();if(kind!=Tipo.NNA)return;
         boolean derived=Boolean.TRUE.equals(db.transaction(()->{
             var row=fila(journey,session,true);if(!"BORRADOR".equals(row.get("state"))||!presentadorAdulto(journey,kind))return false;
             derivar(journey);return true;
@@ -200,7 +230,7 @@ public final class RecorridosJdbc {
 
     /** Único identificador hasta reinicio explícito; corregir un formato inválido no consume consulta. */
     public Vista identificar(UUID journey,String person,Rol role,String numero,String dv,String session,String address,AutenticacionCiudadana authentication) {
-        var head=consultar(journey,session);validarPersona(person,role,head.tipo());
+        var head=ordinario(journey,session);validarPersona(person,role,head.tipo());
         var identity=authentication==null?null:authentication.identidad();
         boolean cu=head.tipo()==Tipo.ADULTO_CU&&role==Rol.PRESENTADOR;
         RunConsulta run=null;
@@ -287,7 +317,7 @@ public final class RecorridosJdbc {
     }
     /** Identidad extranjera declarada: finalidad exclusiva del presentador adulto, sin llamada registral. */
     public Vista identificarExtranjera(UUID journey,String session,String address) {
-        capacidad();var head=consultar(journey,session);
+        capacidad();var head=ordinario(journey,session);
         if(head.tipo()!=Tipo.ADULTO_DECLARADO||!head.aceptaCanal())throw new FalloTecnico(400);
         return db.transaction(()->{
             var row=fila(journey,session,true);editable(row);

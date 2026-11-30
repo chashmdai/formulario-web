@@ -112,6 +112,8 @@ public class SecurityConfiguration {
                                 "/oauth2/authorization/claveunica", "/redirect", "/logout", "/auth/session-expired", "/error").permitAll()
                         .requestMatchers("/api/nna/**").permitAll()
                         .requestMatchers("/api/formulario/**").permitAll()
+                        .requestMatchers("/antecedentes", "/api/antecedentes/canje", "/api/antecedentes/estado").permitAll()
+                        .requestMatchers("/api/antecedentes/aporte").hasRole("CIUDADANO")
                         .requestMatchers("/api/comunicaciones/**", "/api/comunicaciones", "/api/identidad/atributos").hasRole("CIUDADANO").anyRequest().denyAll())
                 .requestCache(cache -> cache.disable())
                 .securityContext(context -> context.securityContextRepository(contextRepository))
@@ -146,7 +148,10 @@ public class SecurityConfiguration {
                             SecurityContextHolder.setContext(context);
                             contextRepository.saveContext(context, request, response);
                             LOGGER.info("CU_AUTHENTICATION_COMPLETED environment={} source=userinfo", properties.getEnvironment());
-                            response.sendRedirect(properties.getPublicOrigin().toString());
+                            // Aporte de antecedentes: vuelve a /antecedentes si la sesión canjeó un enlace (sin token ni datos en la URL).
+                            var started = request.getSession(false);
+                            response.sendRedirect(started != null && started.getAttribute(cl.nexbyte.siger.antecedentes.SesionAntecedentes.CANJE) != null
+                                    ? properties.getPublicOrigin().resolve("/antecedentes").toString() : properties.getPublicOrigin().toString());
                         })
                         .failureHandler((request, response, exception) -> {
                             String errorCode = exception instanceof org.springframework.security.oauth2.core.OAuth2AuthenticationException error

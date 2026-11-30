@@ -56,14 +56,14 @@ public final class MantenimientoCustodia {
                 case "recuperar" -> {
                     if(archive==null)throw new IllegalStateException("Falta restauración independiente");
                     UUID id=UUID.fromString(options.get("--id"));service.verificar(id);
-                    var e=mapper.readValue(db.sql.queryForObject("SELECT body FROM citizen_submission WHERE id=?",String.class,id.toString()),EntregaFormulario.class);
+                    var e=DocumentoCompleto.leer(db.sql.queryForObject("SELECT body FROM citizen_submission WHERE id=?",String.class,id.toString()),mapper);
                     var dest=Path.of(Objects.requireNonNull(options.get("--salida"))).toAbsolutePath().normalize();
                     if(Files.exists(dest,LinkOption.NOFOLLOW_LINKS))throw new IOException("Destino nuevo requerido");
                     for(var parent=dest.getParent();parent!=null;parent=parent.getParent())if(Files.isSymbolicLink(parent)||Files.exists(parent.resolve(".git")))throw new IOException("Destino privado requerido");
                     if(dest.startsWith(store.raiz()))throw new IOException("Exportar fuera del SSD de custodia pública");
                     Files.createDirectory(dest,java.nio.file.attribute.PosixFilePermissions.asFileAttribute(java.nio.file.attribute.PosixFilePermissions.fromString("rwx------")));
-                    for(var d:e.comunicacion().adjuntos())archive.recuperar(id,d,dest.resolve(d.id()+".bin"));
-                    db.event("ALMACENAMIENTO",id.toString(),"RECUPERACION_INDEPENDIENTE_VERIFICADA");System.out.println("{\"recuperados\":"+e.comunicacion().adjuntos().size()+"}");
+                    for(var d:e.adjuntos())archive.recuperar(id,d,dest.resolve(d.id()+".bin"));
+                    db.event("ALMACENAMIENTO",id.toString(),"RECUPERACION_INDEPENDIENTE_VERIFICADA");System.out.println("{\"recuperados\":"+e.adjuntos().size()+"}");
                 }
                 default -> throw new IllegalArgumentException("Acción inválida");
             }

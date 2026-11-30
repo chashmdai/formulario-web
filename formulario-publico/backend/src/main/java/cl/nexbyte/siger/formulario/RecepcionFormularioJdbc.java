@@ -12,6 +12,11 @@ import static cl.nexbyte.siger.formulario.IdentificacionCiudadana.*;
 public final class RecepcionFormularioJdbc {
     public record Estado(UUID id,String estado,ComprobanteDigital custodia,RegistroInstitucional registro){}
     public record Reserva(UUID reserva,long venceEn,int intento,EntregaFormulario entrega){}
+    /** Elemento del lote de la cola completa; para 1.0/1.1 se serializa igual que {@link Reserva}. */
+    public record ReservaCompleta(UUID reserva,long venceEn,int intento,DocumentoCompleto entrega){}
+    /** Reserva de la invitación dentro de la transacción del aporte: valida vigencia y RUN, la marca USADA y devuelve su publicId. */
+    public interface ReservaInvitacion {UUID reservar(Instant recibidaEn,UUID entrega);}
+    public static final Set<String> VERSIONES=Set.of("1.0","1.1",EntregaAntecedentes.VERSION);
     private final BaseJdbc db;private final RecorridosJdbc recorridos;private final AdjuntosFormulario adjuntos;
     private final JsonMapper mapper;private final ValidacionFormulario validation;private final ControlesOperacion controles;
     private final String keyId;private final PrivateKey key;private final Map<String,PublicKey> trust,institutional;
@@ -38,6 +43,7 @@ public final class RecepcionFormularioJdbc {
         if(id==null||journey==null||datos==null)throw new FalloTecnico(400);sesion(session);
         String hash=CanonFormulario.huella("SOLICITUD",List.of(journey,session,datos),mapper);
         var previous=previa(id,journey,session,hash);if(previous!=null)return previous;
+        recorridos.exigirOrdinario(journey,session);
         // Un cumpleaños durante el recorrido deriva antes de custodiar: la recepción NNA exige edad registral menor de 18.
         recorridos.exigirVigenciaNna(journey,session);
         var verifiedFiles=adjuntos.prepararRecepcion(journey,session);
@@ -78,12 +84,63 @@ public final class RecepcionFormularioJdbc {
         if(!session.equals(row.get("owner_session"))||!journey.toString().equals(row.get("journey_id"))||!hash.equals(row.get("request_hash")))throw new FalloTecnico(409);
         return estado(id,row);
     }
+    /** Comprobante en pantalla del aporte (sin PDF): solo identificadores, fecha, estado y cantidades. */
+    public record ComprobanteAntecedente(UUID id,String estado,Instant recibidaEn,Integer adjuntos,Boolean conTexto){}
+    /**
+     * Aporte de antecedentes complementarios (contrato antecedentes-complementarios-v1.0, 3 y 4). En una sola transacción:
+     * recorrido ANTECEDENTE bloqueado, invitación reservada por {@code invitacion} (vigente, RUN igual al esperado y
+     * recibidaEn entre su creación y venceEn) y marcada USADA, documento ANT-1.0 sellado como 1.1 y custodiado.
+     * El identificador de la operación es el del recorrido: una entrega por recorrido y una por invitación.
+     */
+    public Estado recibirAntecedente(UUID journey,String session,String texto,String aviso,EntregaAntecedentes.Identidad identidad,ReservaInvitacion invitacion){
+        if(journey==null||identidad==null||invitacion==null||aviso==null||aviso.isBlank())throw new FalloTecnico(400);sesion(session);
+        if(texto!=null&&!EntregaAntecedentes.textoValido(texto,EntregaAntecedentes.MAX_TEXTO))throw new FalloTecnico(400);
+        if(!adjuntos.multimediaDisponible())throw new FalloTecnico(503);
+        String hash=CanonFormulario.huella("SOLICITUD_ANTECEDENTE",Arrays.asList(journey,session,texto,aviso,identidad.runNumero(),identidad.runDv(),identidad.evidencia()),mapper);
+        var previous=previaAntecedente(journey,session,hash);if(previous!=null)return previous;
+        var verifiedFiles=adjuntos.prepararRecepcion(journey,session);
+        try{return db.transaction(()->{
+            recorridos.bloquearAntecedente(journey,session);
+            var repeated=previaAntecedente(journey,session,hash);if(repeated!=null)return repeated;
+            if(!disponible())throw new FalloTecnico(503);
+            var files=adjuntos.internos(journey);
+            if(!files.equals(verifiedFiles)||db.sql.queryForObject("SELECT COUNT(*) FROM citizen_attachment WHERE journey_id=? AND storage_kind<>'FILE'",Integer.class,journey.toString())!=0)throw new FalloTecnico(409);
+            if((texto==null&&files.isEmpty())||files.size()>EntregaAntecedentes.MAX_ADJUNTOS)throw new FalloTecnico(400);
+            var receivedAt=clock.instant();
+            if(identidad.verificadaEn()==null||identidad.verificadaEn().isAfter(receivedAt))throw new FalloTecnico(401);
+            var invitation=invitacion.reservar(receivedAt,journey);
+            var content=new EntregaAntecedentes.Contenido(EntregaAntecedentes.VERSION,journey,invitation,receivedAt,aviso,identidad,texto,files);
+            String bodyHash=EntregaAntecedentes.huellaContenido(content,mapper),sourceHash=EntregaAntecedentes.huellaProcedencia(content,mapper);
+            var proof=ComprobanteDigital.firmar(new ComprobanteDigital.Contenido("1.0",journey,receivedAt,"CUSTODIA_PUBLICA",bodyHash,sourceHash,"FORMULARIO_PUBLICO_DDN",aviso),keyId,key,mapper);
+            var delivery=new EntregaAntecedentes(content,bodyHash,sourceHash,proof);delivery.validar(trust,mapper);
+            db.sql.update("INSERT INTO citizen_submission(id,journey_id,owner_session,request_hash,body,state,created_ms,next_attempt_ms,document_version) VALUES(?,?,?,?,?,'PENDIENTE',?,?,?)",journey.toString(),journey.toString(),session,hash,mapper.writeValueAsString(delivery),clock.millis(),clock.millis(),EntregaAntecedentes.VERSION);
+            recorridos.recibida(journey,session);db.event("FORMULARIO_COMPLETO",journey.toString(),"CUSTODIA_CONFIRMADA");
+            return new Estado(journey,"PENDIENTE_REGISTRO_SIGER",proof,null);
+        });}catch(DuplicateKeyException conflict){var winner=previaAntecedente(journey,session,hash);if(winner==null)throw new FalloTecnico(409);return winner;}
+    }
+    private Estado previaAntecedente(UUID journey,String session,String hash){
+        var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE journey_id=?",journey.toString());if(rows.isEmpty())return null;var row=rows.getFirst();
+        if(!EntregaAntecedentes.VERSION.equals(row.get("document_version"))||!session.equals(row.get("owner_session"))||!hash.equals(row.get("request_hash")))throw new FalloTecnico(409);
+        return estado(UUID.fromString(row.get("id").toString()),row);
+    }
+    /** Comprobante del aporte para su sesión propietaria; nunca devuelve el texto, el RUN ni nombres de archivos. */
+    public ComprobanteAntecedente consultarAntecedente(UUID journey,String session){
+        sesion(session);if(journey==null)throw new FalloTecnico(404);
+        var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE journey_id=? AND owner_session=? AND document_version='ANT-1.0'",journey.toString(),session);
+        if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();var id=UUID.fromString(row.get("id").toString());
+        var state=estado(id,row);
+        try{var received=state.custodia().verificar(trust,mapper).recibidaEn();
+            if(row.get("body")==null)return new ComprobanteAntecedente(id,state.estado(),received,null,null);
+            var delivery=(EntregaAntecedentes)leer(row.get("body").toString(),id);
+            return new ComprobanteAntecedente(id,state.estado(),received,delivery.adjuntos().size(),delivery.comunicacion().texto()!=null);
+        }catch(FalloTecnico error){throw error;}catch(RuntimeException invalid){throw new FalloTecnico(503);}
+    }
     public Estado consultar(UUID id,String session){
-        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE id=? AND owner_session=?",id.toString(),session);
+        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE id=? AND owner_session=? AND document_version<>'ANT-1.0'",id.toString(),session);
         if(rows.isEmpty())throw new FalloTecnico(404);return estado(id,rows.getFirst());
     }
     public Estado consultarRecorrido(UUID journey,String session){
-        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE journey_id=? AND owner_session=?",journey.toString(),session);
+        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE journey_id=? AND owner_session=? AND document_version<>'ANT-1.0'",journey.toString(),session);
         if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();return estado(UUID.fromString(row.get("id").toString()),row);
     }
     /**
@@ -91,11 +148,11 @@ public final class RecepcionFormularioJdbc {
      * no crea copias. Tras la retirada solo queda el recibo mínimo validado.
      */
     public ResumenComunicacion consultarResumen(UUID id,String session){
-        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE id=? AND owner_session=?",id.toString(),session);
+        sesion(session);var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE id=? AND owner_session=? AND document_version<>'ANT-1.0'",id.toString(),session);
         if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();
         // Una sola validación criptográfica por consulta: el estado y la proyección se derivan del mismo documento verificado.
         if(Boolean.TRUE.equals(row.get("content_retired"))){var c=minimo(id,row);return ResumenComunicacion.reducido(retirado(id,c),c);}
-        var delivery=leer(row.get("body").toString(),id);
+        if(!(leer(row.get("body").toString(),id) instanceof EntregaFormulario delivery))throw new FalloTecnico(404);
         try{return ResumenComunicacion.completo(estado(id,row,delivery),delivery);}
         catch(FalloTecnico error){throw error;}catch(RuntimeException invalid){throw new FalloTecnico(503);}
     }
@@ -110,30 +167,36 @@ public final class RecepcionFormularioJdbc {
         if(Boolean.TRUE.equals(row.get("content_retired")))return retirado(id,minimo(id,row));
         return estado(id,row,leer(row.get("body").toString(),id));
     }
-    private Estado estado(UUID id,Map<String,Object> row,EntregaFormulario delivery){
+    private Estado estado(UUID id,Map<String,Object> row,DocumentoCompleto delivery){
         if(row.get("ack")==null)return new Estado(id,"PENDIENTE_REGISTRO_SIGER",delivery.custodia(),null);
         try{var ack=mapper.readValue(row.get("ack").toString(),RegistroInstitucional.class);delivery.validarRegistro(ack,institutional,mapper);
             if(!"CONFIRMADA".equals(row.get("state")))throw new FalloTecnico(503);return new Estado(id,"REGISTRADA_SIGER",delivery.custodia(),ack);
         }catch(RuntimeException error){throw new FalloTecnico(503);}
     }
-    private EntregaFormulario leer(String text,UUID id){
-        try{var delivery=mapper.readValue(text,EntregaFormulario.class);delivery.validar(trust,mapper);if(!id.equals(delivery.comunicacion().id()))throw new FalloTecnico(503);return delivery;}
+    private DocumentoCompleto leer(String text,UUID id){
+        try{var delivery=DocumentoCompleto.leer(text,mapper);delivery.validar(trust,mapper);if(!id.equals(delivery.id()))throw new FalloTecnico(503);return delivery;}
         catch(RuntimeException error){throw new FalloTecnico(503);}
     }
     public List<Reserva> reclamar(int limit){return reclamar(limit,Set.of("1.0"));}
+    /** Solo 1.0/1.1, con el tipo histórico; la cola con {@code ANT-1.0} se reclama con {@link #reclamarCompletas}. */
     public List<Reserva> reclamar(int limit,Set<String> versions){
         if(versions==null||versions.isEmpty()||!Set.of("1.0","1.1").containsAll(versions))throw new FalloTecnico(400);
+        return reclamarCompletas(limit,versions).stream().map(r->new Reserva(r.reserva(),r.venceEn(),r.intento(),(EntregaFormulario)r.entrega())).toList();
+    }
+    /** {@code ANT-1.0} solo se entrega a quien la pide, aunque la función esté apagada (drenaje de lo pendiente). */
+    public List<ReservaCompleta> reclamarCompletas(int limit,Set<String> versions){
+        if(versions==null||versions.isEmpty()||!VERSIONES.containsAll(versions))throw new FalloTecnico(400);
         if(limit<1||limit>10)throw new FalloTecnico(400);var control=controles.estado();
         if(!enabled||institutional.isEmpty()||!control.recuperar()||!control.contingencia().equals("NORMAL"))throw new FalloTecnico(503);
         return db.transaction(()->{
-            long now=clock.millis();var result=new ArrayList<Reserva>();
-            var ids=db.sql.queryForList("SELECT id FROM citizen_submission WHERE ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?)) AND ((document_version='1.0' AND ?=TRUE) OR (document_version='1.1' AND ?=TRUE)) ORDER BY created_ms,id LIMIT ?",String.class,now,now,versions.contains("1.0"),versions.contains("1.1"),limit*4);
+            long now=clock.millis();var result=new ArrayList<ReservaCompleta>();
+            var ids=db.sql.queryForList("SELECT id FROM citizen_submission WHERE ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?)) AND ((document_version='1.0' AND ?=TRUE) OR (document_version='1.1' AND ?=TRUE) OR (document_version='ANT-1.0' AND ?=TRUE)) ORDER BY created_ms,id LIMIT ?",String.class,now,now,versions.contains("1.0"),versions.contains("1.1"),versions.contains(EntregaAntecedentes.VERSION),limit*4);
             for(var id:ids){var lease=UUID.randomUUID();
                 if(db.sql.update("UPDATE citizen_submission SET state='RESERVADA',lease_id=?,lease_until_ms=?,attempts=attempts+1 WHERE id=? AND ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?))",lease.toString(),now+300000L,id,now,now)!=1)continue;
                 var row=db.sql.queryForMap("SELECT body,attempts FROM citizen_submission WHERE id=?",id);int attempts=((Number)row.get("attempts")).intValue();
                 try{if(attempts>10)throw new FalloTecnico(503);var delivery=leer(row.get("body").toString(),UUID.fromString(id));
-                    if(!versions.contains(delivery.comunicacion().version()))throw new FalloTecnico(503);
-                    result.add(new Reserva(lease,now+300000L,attempts,delivery));db.event("FORMULARIO_COMPLETO",id,"RESERVADA");
+                    if(!versions.contains(delivery.version()))throw new FalloTecnico(503);
+                    result.add(new ReservaCompleta(lease,now+300000L,attempts,delivery));db.event("FORMULARIO_COMPLETO",id,"RESERVADA");
                 }catch(FalloTecnico corrupt){db.sql.update("UPDATE citizen_submission SET state='CUARENTENA',last_error='INTEGRIDAD_O_LIMITE' WHERE id=?",id);db.event("FORMULARIO_COMPLETO",id,"CUARENTENA");}
                 if(result.size()==limit)break;
             }
@@ -144,13 +207,13 @@ public final class RecepcionFormularioJdbc {
         var rows=db.sql.queryForList("SELECT body,state,lease_id,lease_until_ms FROM citizen_submission WHERE id=?",id.toString());
         if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();
         if(!"RESERVADA".equals(row.get("state"))||lease==null||!lease.toString().equals(row.get("lease_id"))||((Number)row.get("lease_until_ms")).longValue()<=clock.millis())throw new FalloTecnico(409);
-        var delivery=leer(row.get("body").toString(),id);var d=delivery.comunicacion().adjuntos().stream().filter(f->f.id().equals(file)).findFirst().orElseThrow(()->new FalloTecnico(404));
-        var bytes=adjuntos.contenido(delivery.comunicacion().recorridoId(),file);if(!AdjuntosFormulario.hash(bytes.contenido()).equals(d.sha256())||bytes.contenido().length!=d.tamanio()||!bytes.nombre().equals(d.nombre()))throw new FalloTecnico(503);return bytes;
+        var delivery=leer(row.get("body").toString(),id);var d=delivery.adjuntos().stream().filter(f->f.id().equals(file)).findFirst().orElseThrow(()->new FalloTecnico(404));
+        var bytes=adjuntos.contenido(delivery.recorridoId(),file);if(!AdjuntosFormulario.hash(bytes.contenido()).equals(d.sha256())||bytes.contenido().length!=d.tamanio()||!bytes.nombre().equals(d.nombre()))throw new FalloTecnico(503);return bytes;
     }
     public cl.nexbyte.siger.multimedia.RecursoPrivado recursoReservado(UUID id,UUID lease,UUID file){
         var rows=db.sql.queryForList("SELECT body,state,lease_id,lease_until_ms FROM citizen_submission WHERE id=?",id.toString());if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();
         if(!"RESERVADA".equals(row.get("state"))||lease==null||!lease.toString().equals(row.get("lease_id"))||((Number)row.get("lease_until_ms")).longValue()<=clock.millis())throw new FalloTecnico(409);
-        var delivery=leer(row.get("body").toString(),id);var d=delivery.comunicacion().adjuntos().stream().filter(f->f.id().equals(file)).findFirst().orElseThrow(()->new FalloTecnico(404));var resource=adjuntos.recursoInterno(delivery.comunicacion().recorridoId(),file);
+        var delivery=leer(row.get("body").toString(),id);var d=delivery.adjuntos().stream().filter(f->f.id().equals(file)).findFirst().orElseThrow(()->new FalloTecnico(404));var resource=adjuntos.recursoInterno(delivery.recorridoId(),file);
         if(resource.tamanio()!=d.tamanio()||!resource.sha256().equals(d.sha256())||!resource.nombre().equals(d.nombre()))throw new FalloTecnico(503);db.sql.update("INSERT INTO media_access(id,attachment_id,at_ms,principal_kind,principal_ref,representation,event_code) VALUES(?,?,?,'INTEGRACION',?,'ORIGINAL','LECTURA_SOLICITADA')",UUID.randomUUID().toString(),file.toString(),clock.millis(),cl.nexbyte.siger.multimedia.AuditoriaMedia.referencia(lease.toString()));return resource;
     }
     public void confirmar(UUID id,UUID lease,RegistroInstitucional ack){

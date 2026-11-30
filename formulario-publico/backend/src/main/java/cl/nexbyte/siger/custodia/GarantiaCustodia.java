@@ -16,7 +16,7 @@ public final class GarantiaCustodia {
  }
  public static Contexto contexto(String body,String ack,String queue,Map<String,PublicKey> publicKeys,Map<String,PublicKey> institution,JsonMapper mapper){
   var a=mapper.readValue(ack,RegistroInstitucional.class);String content,source;UUID id;Object files;
-  if("COMPLETO".equals(queue)) {var d=mapper.readValue(body,EntregaFormulario.class);d.validar(publicKeys,mapper);d.validarRegistro(a,institution,mapper);content=d.sha256();source=d.huellaProcedencia();id=d.comunicacion().id();files=d.comunicacion().adjuntos();}
+  if("COMPLETO".equals(queue)) {var d=DocumentoCompleto.leer(body,mapper);d.validar(publicKeys,mapper);d.validarRegistro(a,institution,mapper);content=d.sha256();source=d.huellaProcedencia();id=d.id();files=d.adjuntos();}
   else if("HISTORICO".equals(queue)) {var d=mapper.readValue(body,EntregaVerificada.class);d.validar(publicKeys,mapper);a.validar(institution,mapper,d);content=d.comunicacion().sha256();source=EntregaVerificada.huella(d.procedencia());id=d.comunicacion().id();files=List.of();}
   else throw new IllegalArgumentException("Cola no soportada");
   return new Contexto(id,a.registro().comunicacionId(),queue,content,source,CanonFormulario.huella("DOCUMENTO_ARCHIVADO",mapper.readTree(body),mapper),CanonFormulario.huella("MANIFIESTO_ARCHIVADO",files,mapper),CanonFormulario.huella("ACK_ARCHIVADO",a,mapper));
