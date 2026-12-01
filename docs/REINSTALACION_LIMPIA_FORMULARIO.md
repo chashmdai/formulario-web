@@ -13,7 +13,7 @@
 > responsable). Servidor físico con un LV de 100 GiB (72 GiB libres). **Desde 0.9.1 el procedimiento vigente para
 > actualizar es la [sección 10](#10-actualización-en-sitio-srvformulario) y para el respaldo periódico la
 > [sección 11](#11-respaldo-automático)**; `ACTUALIZACION_UBUNTU_PRODUCCION.md` queda como histórico de la instalación
-> anterior (su sección 0 sigue describiendo qué trae la versión).
+> anterior (lo que trae siger-v0.9.1 está en [§10.0](#10-actualización-en-sitio-srvformulario)).
 
 ## 1. Qué cambia
 
@@ -141,7 +141,20 @@ Cada punto se comprueba en DDN-UBUNTU **antes** de `transicion` y se registra (h
 Vigente desde SIGER 0.9.1 (gate A08a). Se ejecuta como root en DDN-UBUNTU, **después** del paso U de SIGER (D73), en
 una ventana autorizada y con todo lo nuevo apagado. No cambia identidad, firmas, confianza ACK, certificados,
 credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágenes de **app** e **inspector**, `infra/`,
-`bin/` y el esquema (Flyway solo avanza). Qué trae cada versión: [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md), sección 0.
+`bin/` y el esquema (Flyway solo avanza). Qué trae esta versión: 10.0 (la sección 0 de
+[ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
+desactualizada para `/srv/formulario`).
+
+**10.0 Qué trae siger-v0.9.1 desde 6f886eb.** Producción corre `6f886eb` en `/srv/formulario` desde el 15-16/11/2026
+(Flyway V13). El paquete de la etiqueta `siger-v0.9.1` lleva lo siguiente; todo lo nuevo queda **apagado**:
+
+| Área | Cambio | Efecto operativo |
+|---|---|---|
+| Esquema | Solo **V14** `invitaciones_antecedentes` (H2/MySQL): tabla `invitacion_antecedentes` (solo la huella del token; RUN esperado y texto solicitado anulados al quedar usada, revocada o vencida). Aditiva, sin CHECK. | `actualizar` aplica V14 (`flywayMaxima` 14 del manifiesto); V13 ya está aplicada. Sin filas hasta encender la función. La versión anterior funciona sobre V14 (reversión). |
+| Antecedentes complementarios (SIGER 0.9.1, A04; D58-D67) | Rutas firmadas por SIGER `/integracion/v3/antecedentes/invitaciones` (Bearer existente más `X-Siger-Clave`/`X-Siger-Firma`, `SIGER-INVITACION-v1`), página `/antecedentes`, aporte solo con ClaveÚnica y RUN igual al esperado, una entrega `ANT-1.0` por la cola `formulario-completo` ([contrato](../contratos/antecedentes-complementarios-v1.0.md)). | **Apagado**: `formulario.antecedentes.habilitado=false` por defecto, sin cambiar la configuración privada. Contratos 1.0/1.1, ACK, identidad y credenciales sin cambios (D74). Encender es el paso H-0.9.1 de SIGER (`docs/DESPLIEGUE_VM.md`, sección 7): solo con ClaveÚnica certificada (`callback-approved`), **sin acceso temporal** (su pantalla pierde el `#token` del enlace) y con el reloj sincronizado; primero el Formulario y después SIGER. Apagar: primero el Formulario, cuando no queden entregas `ANT-1.0` pendientes. |
+| Inspector documental (A05b y A06b; **imagen nueva**) | Producción ejecuta el `inspector.py` de `c67e359` (`f997639a…`). El nuevo (`inspectorSha256` del manifiesto) admite documentos legítimos que antes rechazaba (HV-02): vínculos `http`/`https` con servidor y `mailto`, fórmulas sin funciones de red, DDE ni referencias externas, `printerSettings` con su ruta y relación exactas, PDF con `OpenAction` a un destino o `/GoTo`, PDF cifrado solo con contraseña de propietario y TXT en cp1252. Sigue rechazando el contenido activo: macros (también `Basic/` de ODT), objetos incrustados, DDE (también los enlaces `dde-*` de ODT), funciones de red, SVG, PDF con `/AA`, `/EmbeddedFiles` o contraseña de usuario. | `actualizar` renueva el inspector antes que la app (10.5) y 10.6 comprueba su SHA-256. ClamAV antes del inspector, límites, aislamiento, custodia e integridad sin cambios. Un archivo que antes terminaba en `CONTENIDO_NO_ADMITIDO` puede admitirse. |
+| Pie de `/antecedentes` (HV-01) | Columna flexible de altura mínima de pantalla: el pie queda al fondo con poco contenido. | Solo esa página; las demás no cambian. |
+| Herramienta y respaldo (A08a) | `formulario.py actualizar` con paquete `DDN_RELEASE_V2`: preserva las imágenes de **app** e **inspector** en uso y revierte a ellas por ID (10.5 y 10.8). `respaldar --automatico` y las unidades `formulario-respaldo.service`/`.timer` (sección 11). | `actualizar` copia las unidades a `/srv/formulario/infra/` **sin instalarlas ni habilitarlas**; activar el timer exige autorización expresa del responsable (sección 11). |
 
 Variables: `PKG=<paquete>` (`release-<sha12>` copiado desde el equipo de build), `F=$PKG/fuente/scripts/formulario/formulario.py`,
 `K=/srv/ddn-formulario-custodia/backup-encryption-key`, `E=<medio externo>`.
@@ -217,7 +230,7 @@ docker exec "$(docker ps -q --filter label=com.docker.compose.project=formulario
 Flyway en la versión del paquete (`flywayMaxima`).
 
 **10.7 Aceptación.** Dominio público y contraseña temporal operativos, un recorrido sin enviar, SIGER informado y su
-PULL sin errores; las funciones nuevas siguen apagadas (ver la sección 0 de ACTUALIZACION_UBUNTU_PRODUCCION.md).
+PULL sin errores; las funciones nuevas siguen apagadas (ver 10.0).
 
 **10.8 Reversión.** Automática: ante cualquier falla después de preservar (también una excepción inesperada),
 `actualizar` restaura `formulario.env`, `infra/` y `bin/` y recrea inspector, app y proxy con las imágenes anteriores

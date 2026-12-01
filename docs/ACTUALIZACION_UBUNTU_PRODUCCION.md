@@ -8,6 +8,8 @@ Principios: misma instalación y dominio; se conservan identidades, firmas y con
 
 ## 0. Qué cambia en esta versión
 
+> **Desactualizada para `/srv/formulario`; ver [REINSTALACION_LIMPIA_FORMULARIO.md](REINSTALACION_LIMPIA_FORMULARIO.md) §10.**
+
 Esta actualización lleva todo lo acumulado en `main` desde RC1 (`c16d135`), incluido lo de SIGER 0.9.1 (gates A00 y A04 de `docs/PLAN_0_9_1.md` de SIGER), y se ejecuta **después** del paso U de SIGER 0.9.1 (D73). Todo lo nuevo queda apagado.
 
 | Área | Cambio | Efecto operativo |
