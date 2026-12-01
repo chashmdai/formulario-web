@@ -6,8 +6,14 @@ Principios: misma instalación y dominio; se conservan identidades, firmas y con
 
 ## 0. Qué cambia en esta versión
 
+Esta actualización lleva todo lo acumulado en `main` desde RC1 (`c16d135`), incluido lo de SIGER 0.9.1 (gates A00 y A04 de `docs/PLAN_0_9_1.md` de SIGER), y se ejecuta **después** del paso U de SIGER 0.9.1 (D73). Todo lo nuevo queda apagado.
+
 | Área | Cambio | Efecto operativo |
 |---|---|---|
+| Esquema (SIGER 0.9.1, A04) | **V14** `invitaciones_antecedentes` (H2/MySQL): tabla `invitacion_antecedentes` (solo la huella del token; RUN esperado y texto solicitado anulados al quedar usada, revocada o vencida). Aditiva, sin CHECK. | El migrador aplica V13 y V14 desde RC1. Sin datos nuevos hasta encender la función. |
+| Antecedentes complementarios (D58-D67) | Rutas firmadas de SIGER `/integracion/v3/antecedentes/invitaciones` (Bearer existente más `X-Siger-Clave`/`X-Siger-Firma`, `SIGER-INVITACION-v1`), página `/antecedentes`, aporte solo con ClaveÚnica y RUN igual al esperado, una entrega `ANT-1.0` por la misma cola `formulario-completo` ([contrato](../contratos/antecedentes-complementarios-v1.0.md)). | **Apagado**: `formulario.antecedentes.habilitado=false` por defecto, sin cambiar la configuración privada. 1.0/1.1, ACK y credenciales sin cambios (D74). |
+| Encendido (paso H-0.9.1 de SIGER) | `formulario.antecedentes.habilitado=true` en la configuración privada y recreación de `app`. El arranque se rechaza sin ClaveÚnica aprobada (`callback-approved`), recepción del formulario completo y almacén multimedia. | Solo con ClaveÚnica certificada y **sin acceso temporal** (su pantalla pierde el `#token` del enlace). Reloj sincronizado (`timedatectl`: `System clock synchronized: yes`): la vigencia se mide con el reloj del Formulario. Orden: primero el Formulario y después SIGER (`docs/DESPLIEGUE_VM.md` de SIGER, sección 7). |
+| Apagado | `formulario.antecedentes.habilitado=false` y recreación de `app`, **antes** que SIGER, y solo cuando no queden entregas `ANT-1.0` pendientes en la cola. | Si SIGER se apagara primero, dejaría de pedir `ANT-1.0` y esas entregas quedarían esperando. |
 | Esquema | **V13** `origen_reserva_multimedia` (H2/MySQL): columna `citizen_journey.media_origin_ref` con valor por defecto e índices. Aditiva. | Requiere ejecutar el migrador. Los recorridos anteriores a V13 comparten el grupo de origen `000…` (24 reservas, 25% de la cuota) hasta vencer (4 h). |
 | Multimedia (AUD-01/03/05) | Cuota por origen, vencimiento sin progreso (15 min) e inactividad (30 min), recuperación de inspecciones interrumpidas, permiso de análisis único. | Libera reservas sin `sanear` manual ni ciclo de vida. |
 | Transferencias (X-01) | Lectura/escritura no bloqueantes; cupos `formulario.transferencias.*` (6 cargas/1 por origen, 8 descargas/2 por origen, pool exclusivo de 2 para SIGER); plazos totales. Caddy: `read_body 5m`, `write 15m`. | Recrear `app` **y** `proxy` (Caddyfile cambió). |
@@ -72,7 +78,7 @@ Variables de ejemplo: `R=/srv/ddn-formulario-produccion`, `U=$R/updates/remediac
    Sin `copia-externa-ok` no se continúa. Registrar destino y SHA-256 en `$U` (sin rutas de evidencias ni datos personales).
 5. Cerrar recepción/PULL por CAS (`python3 "$R/release/scripts/ubuntu/productor.py" --root "$R" close`, admitido por la versión instalada) y esperar a que no haya leases activos. Importar la imagen nueva (sin build en la VM): `gunzip -c "$PKG/imagen-app.tar.gz" | docker load`. Conservar la imagen anterior para reversión.
 6. **Solo ahora** actualizar `release/` con `$PKG/fuente/` (guardar antes el `release/` anterior en `$U/release.before/`), **sin tocar** `config/`, `secrets/`, `keys/`, `pki/`, `cu/`, `acceso-temporal/`, `pisee/`, `store/` ni `mysql*`. Actualizar únicamente `FORM_IMAGE` (y `FORM_SOURCE_REVISION`) en `compose.env`. No ejecutar `preparar.py` (solo inicializa destinos nuevos) ni `acceso-temporal.py provision|rotate|configure`.
-7. Migrar V13 con el migrador inmutable: `<wrapper compose de installation.json> --profile migracion run --rm migrar`. Si falla, **no** continuar: la base queda en V12 y la imagen anterior sigue siendo compatible.
+7. Migrar hasta V14 con el migrador inmutable (desde RC1 aplica V13 y V14): `<wrapper compose de installation.json> --profile migracion run --rm migrar`. Si falla, **no** continuar: la base queda en V12 o en V13 y la imagen anterior sigue siendo compatible.
 8. Recrear solo lo necesario: `... up -d --no-build --wait app proxy`. No recrear `mysql`, `pisee`, `antivirus` ni `inspector` salvo cambio de imagen.
 9. Verificar: `python3 "$R/release/scripts/ubuntu/productor.py" --root "$R" verify`; salud de los seis servicios; `python3 "$P/preflight-actualizacion.py" --root "$R" --compare "$U/preflight-antes.json"` **sin blockers** (identidades, certificados, credenciales, contraseña temporal, configuración de acceso temporal y vencimiento idénticos; custodia y estado PISEE sin pérdida). Comprobar con la contraseña temporal vigente que el acceso funciona.
 10. Restaurar el CAS exactamente al estado registrado en el paso 2 (revisión esperada), no a uno distinto.
@@ -93,7 +99,7 @@ Variables de ejemplo: `R=/srv/ddn-formulario-produccion`, `U=$R/updates/remediac
 ## 4. Reversión
 
 - **Antes de migrar** (pasos 1–6): reponer `release.before/` y `compose.env.before` y recrear `app`/`proxy` con la imagen anterior.
-- **Después de V13**: la imagen anterior es compatible con V13 (columna aditiva con valor por defecto; el código anterior no la lee). Revertir solo `compose.env`, `release/` y el Caddyfile anterior y recrear `app`/`proxy`. No bajar Flyway ni restaurar la base salvo corrupción comprobada; en ese caso, restaurar el respaldo del paso 3 en un **destino nuevo** (`python3 "$P/respaldo.py" restore`, que lee ambos formatos) y conciliar ACK/COMMIT con SIGER antes de elegir origen.
+- **Después de V14**: la imagen anterior es compatible con V13 y V14 (columna aditiva con valor por defecto y tabla nueva `invitacion_antecedentes`; el código anterior no las lee). Revertir solo `compose.env`, `release/` y el Caddyfile anterior y recrear `app`/`proxy`. No bajar Flyway ni restaurar la base salvo corrupción comprobada; en ese caso, restaurar el respaldo del paso 3 en un **destino nuevo** (`python3 "$P/respaldo.py" restore`, que lee ambos formatos) y conciliar ACK/COMMIT con SIGER antes de elegir origen.
 - Reabrir el CAS al estado previo registrado.
 
 ## 5. Decisiones institucionales pendientes (no se activan aquí)
