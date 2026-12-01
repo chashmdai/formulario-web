@@ -96,6 +96,7 @@ def inspect(job,ext):
         uri=urlsplit(unquote(value.strip()))
         if uri.scheme or uri.netloc or uri.path.startswith(('/', '\\')) or '..' in uri.path.split('/'):raise Invalid()
       local=node.tag.split('}')[-1];
+      if ext=='odt' and local.lower().startswith('dde-'):raise Invalid()
       if local.lower() in ('object','object-ole','oleobj','oleobject','binary-data','control','customui','externaldata'):raise Invalid()
       if local in ('script','event-listener') or local=='scripts' and (len(node)>0 or (node.text or '').strip()):raise Invalid()
       if local in ('f','formula','formula1','formula2','definedName') and not node.tag.startswith(MATH) and active_formula(''.join(node.itertext())):raise Invalid()

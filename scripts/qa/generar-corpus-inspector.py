@@ -349,6 +349,23 @@ case('no-odt-office-scripts.odt', odt(scripts='<office:scripts><office:script sc
 case('no-odt-objeto.odt', odt('<draw:frame><draw:object-ole/></draw:frame>'), 'objeto OLE', "'oleobject','binary-data'")
 case('no-odt-binary-data.odt', odt('<draw:frame><office:binary-data>U0lOVEVUSUNP</office:binary-data></draw:frame>'), 'datos binarios incrustados',
      "'oleobject','binary-data'")
+# Enlaces DDE (A06b, H-A06-1): todo elemento cuyo nombre local empiece por dde-. En los cuatro primeros, el único
+# elemento dde- es el que se prueba; el último reproduce lo que escribe LibreOffice (contenedor, declaración con
+# actualización automática y campo). El positivo lleva esos nombres solo como texto.
+DDE = 'office:dde-application="soffice" office:dde-topic="file:///C:/x.ods" office:dde-item="Hoja1.A1" office:automatic-update="true"'
+case('ok-odt-texto-dde.odt', odt('<text:p>dde-connection-decl DDEAUTO dde-source dde-link dde-connection</text:p>'),
+     'A06b: nombres dde- solo en el texto')
+case('no-odt-dde-connection-decl.odt', odt(f'<text:dde-connection-decl office:name="Vinculo1" {DDE}/><text:p>x</text:p>'),
+     'A06b: text:dde-connection-decl con actualización automática', "startswith('dde-')")
+case('no-odt-dde-connection.odt', odt('<text:p>Valor: <text:dde-connection text:connection-name="Vinculo1">42</text:dde-connection></text:p>'),
+     'A06b: campo text:dde-connection', "startswith('dde-')")
+case('no-odt-dde-source.odt', odt(f'<text:section text:name="Seccion1"><office:dde-source office:name="Vinculo1" {DDE}/><text:p>x</text:p></text:section>'),
+     'A06b: sección con office:dde-source', "startswith('dde-')")
+case('no-odt-dde-link.odt', odt('<table:dde-link xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><table:table table:name="Vinculo1"/></table:dde-link>'),
+     'A06b: table:dde-link', "startswith('dde-')")
+case('no-odt-dde-completo.odt', odt(f'<text:dde-connection-decls><text:dde-connection-decl office:name="Vinculo1" {DDE}/></text:dde-connection-decls>'
+     '<text:p>Valor: <text:dde-connection text:connection-name="Vinculo1">42</text:dde-connection></text:p>'),
+     'A06b: estructura de LibreOffice (H-A06-1)', "startswith('dde-')")
 case('no-odt-sin-manifest.odt', odt(manifest=False), 'falta el manifiesto', "'META-INF/manifest.xml' not in names")
 case('no-odt-mimetype-comprimido.odt', odt(stored=False), 'mimetype comprimido', 'compress_type!=0')
 
