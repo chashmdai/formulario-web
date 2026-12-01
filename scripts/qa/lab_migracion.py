@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """LAB de punta a punta de la reinstalación limpia (scripts/formulario/formulario.py).
 
-Emula la instalación anterior con su Compose histórico (infra/ubuntu/compose.yml +
-compose.production.yml + un overlay de CA de origen), la versión anterior de la aplicación
-(esquema V12), identidad PISEE, contraseña temporal activa y datos sintéticos. Después ejecuta
+Escenario `migracion` (por defecto): emula la instalación anterior con su Compose histórico
+(infra/ubuntu/compose.yml + compose.production.yml + un overlay de CA de origen), la versión anterior de la
+aplicación (esquema V12), identidad PISEE, contraseña temporal activa y datos sintéticos. Después ejecuta
 plan, respaldo verificado, ensayo de restauración, bloqueo de doble nodo PISEE, transición,
-reversión, protección contra pérdida de datos y actualización. Solo recursos propios
-`ddn-lab-*` / `formulario-lab*`; nunca /srv ni contenedores ajenos.
+reversión, protección contra pérdida de datos y actualización.
+
+Escenario `actualizacion` (A08a de SIGER 0.9.1): parte del estado de producción (/srv/formulario creada por
+`transicion`, app e inspector REAL de la versión anterior, Flyway V13, identidad PISEE simulada, entregas y adjuntos
+sintéticos) y ejecuta `actualizar` desde un paquete de release DDN_RELEASE_V2: falla inyectada después de migrar, la
+misma con las imágenes anteriores borradas, actualización correcta, corpus del inspector desplegado, restauración
+aislada del respaldo previo con las imágenes candidatas y respaldo automático (retención, verificación fallida,
+espacio insuficiente, concurrencia y archivos ajenos). Las fallas se inyectan con infra/formulario/lab/bin (inertes
+sin LAB_INYECCION y la marca /run/ddn-lab-herramientas, que solo monta este LAB).
+
+Solo recursos propios `ddn-lab-*` / `formulario-lab*`; nunca /srv ni contenedores ajenos.
 
   python3 scripts/qa/lab_migracion.py --trabajo ~/.cache/fq/labmig --jar-anterior <jar V12> --imagen-app <imagen>
+  python3 scripts/qa/lab_migracion.py --escenario actualizacion --trabajo <dir> --jar-anterior <jar V12> \
+    --paquete <release-sha12> --imagen-app-anterior <app anterior> --imagen-inspector-anterior <inspector anterior>
 """
 import argparse
 import hashlib
@@ -17,6 +28,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shlex
 import socket
@@ -33,6 +45,9 @@ RUNTIME = 'eclipse-temurin:25-jre@sha256:ecdc0adb37bde1a281c4d245a3cd535004b1fc8
 HOST = 'formulario-lab.formulario.gob.cl'
 LEGADO = 'ddn-lab-legado'
 IGN = ['--ignorar-montaje', '/lab/stub.py']
+LAB_BIN = REPO / 'infra/formulario/lab/bin'
+PATH_LAB = '/lab/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+
 SIN_SYSTEMD = ['--sin-systemd']  # el contenedor de herramientas no tiene systemctl
 
 
@@ -51,15 +66,26 @@ class Lab:
         self.env = {'LAB_STUB_IMAGE': STUB_IMAGE, 'LAB_STUB': str(REPO / 'infra/formulario/lab/stub.py')}
         self.resultado = {}
 
-    def root(self, command, check=True):
-        """Comando como root en el contenedor de herramientas (rutas idénticas al anfitrión)."""
-        env = sum((['-e', f'{k}={v}'] for k, v in self.env.items()), [])
-        return sh(['docker', 'run', '--rm', '--user', '0:0', *env, '-v', '/var/run/docker.sock:/var/run/docker.sock',
-                   '-v', f'{REPO}:{REPO}:ro', '-v', f'{self.w}:{self.w}', '--workdir', str(self.w),
-                   '--entrypoint', 'sh', TOOLS, '-ec', command], check=check)
+    montajes = ()   # montajes adicionales del contenedor de herramientas (paquete, envoltorios y marca)
+    envoltorios = False
 
-    def tool(self, *args, check=True):
-        r = self.root('python3 ' + shlex.quote(str(TOOL)) + ' ' + ' '.join(shlex.quote(str(a)) for a in args), check=False)
+    def root_cmd(self, command, env_extra=None, opciones=()):
+        """Comando como root en el contenedor de herramientas (rutas idénticas al anfitrión)."""
+        valores = {**self.env, **(env_extra or {})}
+        if self.envoltorios:
+            valores['PATH'] = PATH_LAB
+        env = sum((['-e', f'{k}={v}'] for k, v in valores.items()), [])
+        # Red del anfitrión: las sondas de `verificar --validacion` usan 127.0.0.1:<puerto publicado>.
+        return ['docker', 'run', '--rm', '--network', 'host', '--user', '0:0', *env, '-v', '/var/run/docker.sock:/var/run/docker.sock',
+                '-v', f'{REPO}:{REPO}:ro', '-v', f'{self.w}:{self.w}', *self.montajes, *opciones, '--workdir', str(self.w),
+                '--entrypoint', 'sh', TOOLS, '-ec', command]
+
+    def root(self, command, check=True, env_extra=None, opciones=()):
+        return sh(self.root_cmd(command, env_extra, opciones), check=check)
+
+    def tool(self, *args, check=True, herramienta=TOOL, env_extra=None, opciones=()):
+        r = self.root('python3 ' + shlex.quote(str(herramienta)) + ' ' + ' '.join(shlex.quote(str(a)) for a in args),
+                      check=False, env_extra=env_extra, opciones=opciones)
         salida = r.stdout.decode() or r.stderr.decode()
         if check and r.returncode:
             raise SystemExit(f'formulario.py {args[0]} falló: {r.stderr.decode()[-3000:]}')
@@ -224,22 +250,335 @@ cp pki/proxy/origin-ca.crt {self.w}/ca.pem; chmod 0644 {self.w}/ca.pem''')
 
     # ------------------------------------------------------------------ limpieza propia
     def limpiar(self):
-        for proyecto in [LEGADO, 'formulario-lab', 'formulario-lab-ensayo', 'formulario-lab-2']:
+        for proyecto in [LEGADO, 'formulario-lab', 'formulario-lab-ensayo', 'formulario-lab-2', 'formulario-lab-act']:
             self.root(f'ids=$(docker ps -aq --filter label=com.docker.compose.project={proyecto}); '
                       f'[ -z "$ids" ] || docker rm -f $ids >/dev/null; '
                       f'for v in $(docker volume ls -q --filter label=com.docker.compose.project={proyecto}); do docker volume rm $v >/dev/null; done; '
                       f'for n in $(docker network ls -q --filter label=com.docker.compose.project={proyecto}); do docker network rm $n >/dev/null; done',
                       check=False)
-        self.root(f'rm -rf {self.w}/srv {self.w}/staging {self.w}/respaldos', check=False)
+        self.root(f'rm -rf {self.w}/srv {self.w}/staging {self.w}/respaldos {self.w}/estado-* {self.w}/generados', check=False)
+
+
+# ============================================================================ escenario `actualizacion` (A08a)
+ACT, ENSAYO = 'formulario-lab', 'formulario-lab-ensayo'
+
+
+def host(args, check=True):
+    return sh(args, check=check).stdout.decode().strip()
+
+
+def contenedor(proyecto, svc):
+    ids = host(['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={proyecto}',
+                '--filter', f'label=com.docker.compose.service={svc}']).split()
+    return json.loads(host(['docker', 'inspect', ids[0]]))[0] if ids else None
+
+
+def error_de(r):
+    texto = r.get('error') or r.get('salida') or ''
+    return texto if isinstance(texto, str) else json.dumps(texto)
+
+
+def informe_de(error, prefijo):
+    """JSON del informe embebido en el mensaje de `actualizar` ('<prefijo>: {...}')."""
+    i = error.find(prefijo)
+    return json.loads(error[i + len(prefijo):]) if i >= 0 else {}
+
+
+def escenario_actualizacion(a):
+    paquete = Path(a.paquete).absolute()
+    herramienta_paquete = Path(a.herramienta_paquete or a.paquete).absolute()
+    manifiesto = json.loads((paquete / 'manifiesto.json').read_text())
+    assert manifiesto['schema'] == 'DDN_RELEASE_V2', manifiesto['schema']
+    pasos = set(a.pasos.split(','))
+    lab = Lab(a.trabajo, a.jar_anterior, a.imagen_app_anterior)
+    lab.w.mkdir(parents=True, exist_ok=True)
+    marca = lab.w / 'marca-herramientas'
+    marca.write_text('contenedor de herramientas del LAB\n')
+    lab.montajes = ('-v', f'{paquete}:{paquete}:ro', '-v', f'{herramienta_paquete}:{herramienta_paquete}:ro',
+                    '-v', f'{LAB_BIN}:/lab/bin:ro', '-v', f'{marca}:/run/ddn-lab-herramientas:ro')
+    lab.envoltorios = True  # siempre en el PATH: sin LAB_INYECCION son inertes (evidencia de cada paso normal)
+    lab.env['LAB_STUB_IMAGE'] = STUB_IMAGE
+    sh(['docker', 'pull', '-q', STUB_IMAGE])
+    lab.limpiar()
+    R = {'checks': {}, 'manifiesto': manifiesto}
+    C = R['checks']
+    P, V, P2, V2 = 39443, 39444, 39445, 39446
+    raiz = lab.w / 'srv/formulario'
+    ensayo = lab.w / 'srv/formulario-ensayo'
+    automaticos = lab.w / 'srv/formulario-respaldos-automaticos'
+    respaldos = lab.w / 'respaldos'
+    clave = lab.w / 'clave'
+    clave.write_text(secrets.token_urlsafe(48))
+    clave.chmod(0o600)
+    overlay = REPO / 'infra/formulario/lab/compose.lab.actualizacion.yml'
+    del_paquete = herramienta_paquete / 'fuente/scripts/formulario/formulario.py'
+    instalada = raiz / 'bin/formulario.py'
+
+    def actualizar(env_extra=None):
+        return lab.tool('actualizar', '--raiz', raiz, '--clave', clave, '--respaldos', respaldos, check=False,
+                        herramienta=del_paquete, env_extra=env_extra)
+
+    def sql(q, proyecto=ACT):
+        return lab.root(f'docker exec $(docker ps -q --filter label=com.docker.compose.project={proyecto} '
+                        f'--filter label=com.docker.compose.service=mysql) mysql --defaults-extra-file=/run/secrets/root.cnf '
+                        f'--batch --skip-column-names formulario_publico -e {shlex.quote(q)}').stdout.decode().strip()
+
+    def leer(path):
+        return lab.root(f'cat {shlex.quote(str(path))}').stdout.decode()
+
+    def estado():
+        e = {'imagenes': {}, 'salud': {}}
+        for svc in ['mysql', 'antivirus', 'inspector', 'pisee', 'app', 'proxy']:
+            c = contenedor(ACT, svc)
+            e['imagenes'][svc] = c and c['Image']
+            e['salud'][svc] = c and (c['State'].get('Health') or {}).get('Status', 'running' if c['State']['Running'] else 'detenido')
+        e['iniciadoApp'] = contenedor(ACT, 'app')['State']['StartedAt']
+        tablas = sql("SELECT table_name FROM information_schema.tables WHERE table_schema='formulario_publico' "
+                     "AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history' ORDER BY table_name").split()
+        e['conteos'] = {t: int(sql(f'SELECT COUNT(*) FROM `{t}`')) for t in tablas}
+        e['flyway'] = sql('SELECT version FROM flyway_schema_history WHERE success=1 ORDER BY installed_rank DESC LIMIT 1')
+        e['arboles'] = {d: lab.root(f'cd {raiz} && find {d} -type f -exec sha256sum {{}} + | sort | sha256sum').stdout.decode().split()[0]
+                        for d in ['keys', 'pki', 'config', 'secrets', 'cu']}
+        e['pisee'] = lab.root(f'sha256sum {raiz}/pisee/runtime/certsX509-institucional/public.pem').stdout.decode().split()[0]
+        e['env'] = leer(raiz / 'formulario.env')
+        e['inspectorPy'] = host(['docker', 'exec', contenedor(ACT, 'inspector')['Id'], 'sha256sum', '/opt/inspector.py']).split()[0]
+        return e
+
+    def sanos(e):
+        return all(v == 'healthy' for v in e['salud'].values())
+
+    def verificar_ok():
+        _, v = lab.tool('verificar', '--raiz', raiz, check=False)
+        return v.get('ok') is True, v
+
+    def env_dict(texto):
+        return dict(l.split('=', 1) for l in texto.splitlines() if '=' in l)
+
+    try:
+        # a) Estado inicial que emula producción: origen anterior -> transición a /srv/formulario con app e
+        #    inspector REAL de la versión anterior (Flyway V13), identidad PISEE simulada y datos sintéticos.
+        lab.preparar_legado(P)
+        lab.esperar_puerto(P)
+        lab.root(f'mkdir -p {respaldos}')
+        _, R['transicion'] = lab.tool('transicion', '--legado', lab.legado, '--clave', clave, '--respaldos', respaldos,
+                                      '--raiz', raiz, '--proyecto', ACT, '--puerto', P, '--puerto-validacion', V,
+                                      '--imagen-app', a.imagen_app_anterior, '--imagen-inspector', a.imagen_inspector_anterior,
+                                      '--overlay', overlay, *IGN, *SIN_SYSTEMD)
+        now = int(time.time() * 1000)
+        dias = 30 * 86400000
+        j1, j2 = secrets.token_hex(4), secrets.token_hex(4)
+        sql('INSERT INTO citizen_journey(id,owner_session,kind,notice_version,accepted_channel,state,query_count,created_ms,'
+            f"expires_ms) VALUES ('{j1}-0000-4000-8000-000000000001',REPEAT('0',64),'ADULTO','LAB',FALSE,'RECIBIDO',0,{now},{now + dias}),"
+            f"('{j2}-0000-4000-8000-000000000002',REPEAT('0',64),'NNA','LAB',FALSE,'RECIBIDO',0,{now},{now + dias})")
+        sql('INSERT INTO citizen_submission(id,journey_id,owner_session,request_hash,body,state,created_ms,next_attempt_ms,'
+            f"document_version) VALUES (UUID(),'{j1}-0000-4000-8000-000000000001',REPEAT('0',64),REPEAT('1',64),'{{}}',"
+            f"'CONFIRMADA',{now},{now},'1.1'),(UUID(),'{j2}-0000-4000-8000-000000000002',REPEAT('0',64),REPEAT('2',64),"
+            f"'{{}}','CONFIRMADA',{now},{now},'1.1')")
+        adjunto = os.urandom(4096)
+        sql('INSERT INTO citizen_attachment(id,journey_id,name,size_bytes,sha256,media_type,content,storage_kind) VALUES '
+            + ','.join(f"(UUID(),'{j1}-0000-4000-8000-000000000001','adjunto-sintetico-{i}.pdf',{len(adjunto)},"
+                       f"'{hashlib.sha256(adjunto).hexdigest()}','application/pdf',X'{adjunto.hex()}','MYSQL')" for i in (1, 2)))
+        sql("INSERT INTO public_delivery(id,owner_run,request_hash,body,state,created_ms,next_attempt_ms,attempts,"
+            f"lease_until_ms) VALUES (UUID(),'0','{'3' * 64}','{{}}','CONFIRMADA',{now},{now},0,0)")
+        inicial = estado()
+        R['inicial'] = {k: inicial[k] for k in ['imagenes', 'salud', 'conteos', 'flyway', 'inspectorPy']}
+        anteriores = {'app': inicial['imagenes']['app'], 'inspector': inicial['imagenes']['inspector']}
+        C['a.estadoInicial'] = (inicial['flyway'] == '13' and sanos(inicial)
+                                and anteriores['app'] == host(['docker', 'image', 'inspect', '--format', '{{.Id}}', a.imagen_app_anterior])
+                                and anteriores['inspector'] == host(['docker', 'image', 'inspect', '--format', '{{.Id}}', a.imagen_inspector_anterior])
+                                and inicial['conteos']['citizen_attachment'] >= 2 and inicial['conteos']['citizen_submission'] >= 2)
+        # Carga de las dos imágenes del paquete (§10) y su identidad según el manifiesto.
+        for nombre in ['imagen-app.tar.gz', 'imagen-inspector.tar.gz']:
+            lab.root(f'gunzip -c {paquete}/{nombre} | docker load -q')
+        R['cargadas'] = {k: host(['docker', 'image', 'inspect', '--format', '{{.Id}}', manifiesto[k]]) for k in ['imagen', 'imagenInspector']}
+        C['a.paqueteCargado'] = (R['cargadas']['imagen'] in (manifiesto['imagenId'], manifiesto['imagenConfig'])
+                                 and R['cargadas']['imagenInspector'] in (manifiesto['imagenInspectorId'], manifiesto['imagenInspectorConfig']))
+
+        def revertido(r, rc, origen):
+            e = estado()
+            ok_v, _ = verificar_ok()
+            informe = informe_de(error_de(r), 'revertida a las imágenes anteriores: ')
+            antes, despues = env_dict(inicial['env']), env_dict(e['env'])
+            cambiadas = {k for k in set(antes) | set(despues) if antes.get(k) != despues.get(k)}
+            ajustadas = (informe.get('reversion') or {}).get('envAjustado') or []
+            # Sin borrar imágenes, formulario.env queda idéntico. Si la etiqueta que nombraba se borró con la imagen,
+            # solo cambian esas variables, al ID local de la imagen recuperada (el mismo de antes).
+            env_ok = (cambiadas == set(ajustadas) <= {'FORM_IMAGE', 'INSPECTOR_IMAGE'}
+                      and all(despues[v] == anteriores['app' if v == 'FORM_IMAGE' else 'inspector'] for v in ajustadas))
+            R.setdefault('envAjustado', {})[origen] = sorted(ajustadas)
+            return {'rc': rc != 0, 'revertida': bool(informe), 'imagenes': {s: e['imagenes'][s] for s in anteriores} == anteriores,
+                    'sanos': sanos(e), 'flyway14': e['flyway'] == '14', 'env': env_ok, 'verificar': ok_v,
+                    'origen': (informe.get('reversion') or {}).get('imagenes') == {'inspector': origen, 'app': origen}}
+
+        if 'b' in pasos:
+            # b) Falla inyectada después de migrar: inspector, app y proxy anteriores sanos sobre V14.
+            lab.root(f'mkdir -p {lab.w}/estado-b')
+            rc, r = actualizar({'LAB_INYECCION': 'falla-actualizar', 'LAB_ESTADO': f'{lab.w}/estado-b'})
+            R['b'] = revertido(r, rc, 'local')
+            R['b']['inyectada'] = (lab.w / 'estado-b/falla-actualizar').exists()
+            C['b.fallaDespuesDeMigrarRevierte'] = all(R['b'].values())
+        if 'c' in pasos:
+            # c) Misma falla con las imágenes anteriores borradas del almacén: se recuperan desde la exportación.
+            lab.root(f'mkdir -p {lab.w}/estado-c')
+            rc, r = actualizar({'LAB_INYECCION': 'falla-actualizar,borrar-previas', 'LAB_ESTADO': f'{lab.w}/estado-c',
+                                'LAB_BORRAR_IMAGENES': f'{anteriores["app"]} {anteriores["inspector"]}'})
+            R['c'] = revertido(r, rc, 'exportacion')
+            R['c']['inyectada'] = (lab.w / 'estado-c/falla-actualizar').exists()
+            C['c.recuperaDesdeLaExportacion'] = all(R['c'].values())
+        if 'd' in pasos:
+            # d) Actualización correcta con el paquete candidato.
+            rc, r = actualizar()
+            e = estado()
+            ok_v, _ = verificar_ok()
+            datos = json.loads(leer(raiz / 'instalacion.json'))
+            ultima = datos['actualizaciones'][-1]
+            antes, despues = env_dict(inicial['env']), env_dict(e['env'])
+            commit_py = sh(['git', '-C', str(REPO), 'show', f'{manifiesto["commit"]}:infra/media/inspector.py']).stdout
+            R['d'] = {'rc0': rc == 0, 'verificar': ok_v, 'flyway14': e['flyway'] == '14', 'sanos': sanos(e),
+                      'appDelPaquete': e['imagenes']['app'] == R['cargadas']['imagen'],
+                      'inspectorDelPaquete': e['imagenes']['inspector'] == R['cargadas']['imagenInspector'],
+                      'inspectorPyDelCommit': e['inspectorPy'] == manifiesto['inspectorSha256'] == hashlib.sha256(commit_py).hexdigest(),
+                      'conteosIguales': {t: e['conteos'].get(t) for t in inicial['conteos']} == inicial['conteos'],
+                      'arbolesIguales': e['arboles'] == inicial['arboles'], 'piseeIgual': e['pisee'] == inicial['pisee'],
+                      'envSoloImagenes': {k for k in set(antes) | set(despues) if antes.get(k) != despues.get(k)} == {'FORM_IMAGE', 'INSPECTOR_IMAGE'},
+                      'registro': ultima.get('commit') == manifiesto['commit']
+                      and {s: v['id'] for s, v in ultima['imagenesAnteriores'].items()} == anteriores,
+                      'exportaciones': all(lab.root(f'test -s {v["exportacion"]} && test -s {v["exportacion"]}.sha256', check=False).returncode == 0
+                                           for v in ultima['imagenesAnteriores'].values())}
+            R['d']['nuevasTablas'] = {t: n for t, n in e['conteos'].items() if t not in inicial['conteos']}
+            C['d.actualizacionCorrecta'] = all(v for k, v in R['d'].items() if k != 'nuevasTablas')
+            despues_d = e
+        if 'e' in pasos:
+            # e) Corpus de A05b y A06b contra el inspector desplegado (socket de la instalación).
+            gen = lab.w / 'generados'
+            gen.mkdir(exist_ok=True)
+            gen.chmod(0o777)
+            sh(['docker', 'run', '--rm', '--network', 'none', '--user', '1000:1000', '--read-only', '--tmpfs', '/tmp',
+                '--entrypoint', 'python3', '-v', f'{REPO}/scripts/qa/generar-corpus-inspector.py:/qa/g.py:ro',
+                '-v', f'{gen}:/out', manifiesto['imagenInspector'], '/qa/g.py', '/out'])
+            r = lab.root(f'python3 {REPO}/scripts/qa/probar-inspector-admision.py --socket {raiz}/ipc/inspector/inspector.sock '
+                         f'--corpus {REPO}/scripts/qa/fixtures/inspector --generados {gen} --evidencia {lab.w}/corpus.json', check=False)
+            salida = r.stdout.decode()
+            R['e'] = {'rc0': r.returncode == 0, 'resumen': salida.strip().splitlines()[-1] if salida.strip() else ''}
+            C['e.corpus180'] = r.returncode == 0 and R['e']['resumen'] == '180 casos, 0 fallas.'
+        if 'f' in pasos:
+            # f) Restauración aislada del respaldo previo (el primero: V13) con las imágenes candidatas; validación
+            #    cerrada; borrado solo de sus recursos con los comandos de §10.
+            previo = sorted(p for p in lab.root(f'ls {respaldos}').stdout.decode().split()
+                            if p.startswith('formulario-preactualizacion-') and p.endswith('.gpg'))[0]
+            _, R['fRestauracion'] = lab.tool('restaurar', '--archivo', respaldos / previo, '--clave', clave, '--raiz', ensayo,
+                                             '--proyecto', ENSAYO, '--puerto', P2, '--puerto-validacion', V2,
+                                             '--subred-salida', '10.203.77.0/28', '--subred-pisee', '10.203.78.0/29',
+                                             '--imagen-app', manifiesto['imagenId'], '--imagen-inspector', manifiesto['imagenInspectorId'],
+                                             '--overlay', overlay, herramienta=del_paquete)  # restaurar usa infra/ del paquete (§10.4)
+            lab.tool('arrancar', '--raiz', ensayo, '--validacion')
+            _, v = lab.tool('verificar', '--raiz', ensayo, '--validacion', check=False)
+            ins = contenedor(ENSAYO, 'inspector')
+            lab.tool('detener', '--raiz', ensayo)
+            lab.root(f'docker compose -p {ENSAYO} down && docker volume rm {ENSAYO}_mysql-data && rm -rf {ensayo} '
+                     f'{lab.w}/srv/.formulario-ensayo.bloqueo')
+            restos = [host(['docker', kind, 'ls', '-q', '--filter', f'label=com.docker.compose.project={ENSAYO}'])
+                      for kind in ['container', 'volume', 'network']]
+            restos[0] = host(['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={ENSAYO}'])
+            ok_v, _ = verificar_ok()
+            R['f'] = {'flyway': (R['fRestauracion'].get('flywayAntes'), R['fRestauracion'].get('flywayDespues')),
+                      'validacion': v.get('ok') is True, 'inspectorCandidato': ins['Image'] == R['cargadas']['imagenInspector'],
+                      'sinRestos': restos == ['', '', ''] and not ensayo.exists(), 'produccionIntacta': ok_v}
+            C['f.ensayoAislado'] = (R['f']['flyway'] == ('13', '14') and R['f']['validacion'] and R['f']['inspectorCandidato']
+                                    and R['f']['sinRestos'] and R['f']['produccionIntacta'])
+        if 'g' in pasos:
+            # g) Respaldo automático con la herramienta instalada (la que ejecuta la unidad systemd).
+            auto = ['respaldar', '--raiz', raiz, '--automatico', '--mantenimiento', '--clave', clave]
+            ajenos = ['notas.txt', 'formulario-auto-manual.gpg', 'formulario-auto-20200101T000000Z.gpg.bak',
+                      'formulario-20200101T000000Z.gpg', 'otro/formulario-auto-20200101T000000Z.gpg']
+            lab.root(f'mkdir -p {automaticos}/otro && chmod 0700 {automaticos} && cd {automaticos} && '
+                     + ' && '.join(f'echo ajeno-{i} > {n}' for i, n in enumerate(ajenos)))
+
+            def huellas_dir():
+                salida = lab.root(f'cd {automaticos} && find . -type f -exec sha256sum {{}} + | sort -k2').stdout.decode()
+                return {l.split()[1][2:]: l.split()[0] for l in salida.splitlines()}
+
+            def finales():
+                return sorted(n for n in huellas_dir() if re.fullmatch(r'formulario-auto-\d{8}T\d{6}Z\.gpg', n))
+            ajenos_antes = {n: h for n, h in huellas_dir().items() if n in ajenos}
+            R['g1'] = []
+            for _ in range(4):
+                rc, r = lab.tool(*auto, check=False, herramienta=instalada)
+                R['g1'].append({'rc': rc, 'archivo': Path(r.get('archivo', '')).name, 'borrados': r.get('borrados')})
+                time.sleep(1.1)
+            hechos = [x['archivo'] for x in R['g1']]
+            C['g1.cuatroDejanTres'] = all(x['rc'] == 0 for x in R['g1']) and finales() == sorted(hechos[1:])
+            conservados = {n: h for n, h in huellas_dir().items() if n in finales() or n[:-7] in finales()}
+            # Verificación fallida inyectada (gpg --decrypt): los anteriores intactos, sin temporal.
+            rc, r = lab.tool(*auto, check=False, herramienta=instalada, env_extra={'LAB_INYECCION': 'falla-verificacion'})
+            e = estado()
+            C['g2.verificacionFallida'] = (rc != 0 and {n: h for n, h in huellas_dir().items() if n in conservados} == conservados
+                                           and not [n for n in huellas_dir() if n.startswith('.parcial')] and sanos(e))
+            R['g2'] = {'rc': rc, 'error': error_de(r)[:300]}
+            # Espacio insuficiente (tmpfs de 64 MiB sobre el directorio): se cancela sin interrumpir el servicio.
+            inicio = contenedor(ACT, 'app')['State']['StartedAt']
+            rc, r = lab.tool(*auto, check=False, herramienta=instalada,
+                             opciones=('--tmpfs', f'{automaticos}:size=64m,mode=0700'))
+            e = estado()
+            C['g3.espacioInsuficiente'] = (rc != 0 and 'Espacio insuficiente' in error_de(r) and e['iniciadoApp'] == inicio
+                                           and sanos(e))
+            R['g3'] = {'rc': rc, 'error': error_de(r)[:300]}
+            # Respaldo y actualizar simultáneos: el segundo se cancela con su motivo.
+            env_previo = leer(raiz / 'formulario.env')
+            fondo = subprocess.Popen(lab.root_cmd('python3 ' + shlex.quote(str(instalada)) + ' '
+                                                  + ' '.join(shlex.quote(str(x)) for x in auto)),
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            fin = time.time() + 180
+            while time.time() < fin and contenedor(ACT, 'app')['State']['Running']:
+                time.sleep(0.5)
+            en_curso = not contenedor(ACT, 'app')['State']['Running']  # el respaldo ya tomó el bloqueo y detuvo app
+            rc, r = actualizar() if en_curso else (0, {'error': 'el respaldo de fondo no llegó a detener app'})
+            salida_fondo, _ = fondo.communicate(timeout=900)
+            e = estado()
+            R['g4'] = {'rc': rc, 'error': error_de(r)[:400], 'rcRespaldo': fondo.returncode}
+            C['g4.concurrencia'] = (en_curso and rc != 0 and 'en curso' in error_de(r) and 'respaldar --automatico' in error_de(r)
+                                    and fondo.returncode == 0 and len(finales()) == 3 and sanos(e)
+                                    and leer(raiz / 'formulario.env') == env_previo)
+            # Archivos ajenos intactos tras todas las ejecuciones; verificar informa el último como dato.
+            C['g5.ajenosIntactos'] = {n: h for n, h in huellas_dir().items() if n in ajenos} == ajenos_antes
+            ok_v, v = verificar_ok()
+            R['g5'] = v.get('respaldoAutomatico')
+            C['g5.verificarInforma'] = ok_v and bool(v.get('respaldoAutomatico')) and Path(v['respaldoAutomatico']['archivo']).name == finales()[-1]
+        if 'h' in pasos:
+            # h) Unidades del paquete: systemd-analyze verify y calendar (en el anfitrión).
+            unidades = [str(paquete / 'fuente/infra/formulario' / n) for n in ['formulario-respaldo.service', 'formulario-respaldo.timer']]
+            r1 = sh(['systemd-analyze', 'verify', *unidades], check=False)
+            r2 = sh(['systemd-analyze', 'calendar', '*-*-* 04:10:00 America/Santiago'], check=False)
+            R['h'] = {'verify': r1.returncode, 'calendar': r2.stdout.decode().strip().splitlines()[:2]}
+            C['h.systemd'] = r1.returncode == 0 and r2.returncode == 0
+    finally:
+        (lab.w / 'resultado.json').write_text(json.dumps(R, indent=2, default=str))
+        if not a.conservar:
+            lab.limpiar()
+    print(json.dumps(R, indent=2, default=str))
+    return 0 if C and all(C.values()) else 1
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--escenario', choices=['migracion', 'actualizacion'], default='migracion')
     p.add_argument('--trabajo', required=True)
     p.add_argument('--jar-anterior', required=True)
-    p.add_argument('--imagen-app', required=True)
+    p.add_argument('--imagen-app', help='migracion: imagen nueva de la aplicación')
+    p.add_argument('--paquete', help='actualizacion: paquete de release DDN_RELEASE_V2 (directorio)')
+    p.add_argument('--herramienta-paquete', help='actualizacion: paquete cuyo formulario.py se ejecuta (mutaciones); '
+                   'por defecto, --paquete')
+    p.add_argument('--imagen-app-anterior', help='actualizacion: imagen de la aplicación en producción')
+    p.add_argument('--imagen-inspector-anterior', help='actualizacion: imagen del inspector en producción')
+    p.add_argument('--pasos', default='b,c,d,e,f,g,h', help='actualizacion: escenarios a ejecutar (a siempre)')
     p.add_argument('--conservar', action='store_true')
     a = p.parse_args()
+    if a.escenario == 'actualizacion':
+        if not (a.paquete and a.imagen_app_anterior and a.imagen_inspector_anterior):
+            p.error('actualizacion requiere --paquete, --imagen-app-anterior e --imagen-inspector-anterior')
+        return escenario_actualizacion(a)
+    if not a.imagen_app:
+        p.error('migracion requiere --imagen-app')
     lab = Lab(a.trabajo, a.jar_anterior, a.imagen_app)
     lab.w.mkdir(parents=True, exist_ok=True)
     sh(['docker', 'pull', '-q', STUB_IMAGE])
@@ -310,8 +649,9 @@ def main():
         code, R['reversionConDatosNuevos'] = lab.tool('revertir', '--legado', lab.legado, '--raiz', lab.w / 'srv/formulario-2', *SIN_SYSTEMD, check=False)
         R['reversionConDatosNuevosRechazada'] = code != 0
         # 7. Actualización sobre la instalación nueva (respaldo previo verificado + migración + verificación).
+        # Desde el repositorio (sin manifiesto de paquete) se fuerzan las dos imágenes; el inspector es el simulado.
         _, R['actualizacion'] = lab.tool('actualizar', '--raiz', lab.w / 'srv/formulario-2', '--imagen-app', a.imagen_app,
-                                         '--clave', clave, '--respaldos', respaldos)
+                                         '--imagen-inspector', STUB_IMAGE, '--clave', clave, '--respaldos', respaldos)
         _, R['respaldoNuevo'] = lab.tool('respaldar', '--raiz', lab.w / 'srv/formulario-2', '--salida',
                                          respaldos / 'nueva-con-datos.gpg', '--clave', clave, '--mantenimiento')
         _, R['reversionTrasRespaldar'] = lab.tool('revertir', '--legado', lab.legado, '--raiz', lab.w / 'srv/formulario-2',

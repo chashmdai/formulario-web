@@ -1,0 +1,25 @@
+#!/bin/sh
+# SOLO LABORATORIO: envoltorio de docker (ver comun.sh). Inyecciones:
+#   falla-actualizar        el primer `compose ... up ... app proxy` sin inspector (el de `actualizar` después de migrar)
+#                           se ejecuta y luego termina con código 1, una sola vez (marca $LAB_ESTADO/falla-actualizar).
+#   borrar-previas          además, antes de fallar, borra del almacén las imágenes de $LAB_BORRAR_IMAGENES.
+. "$(dirname "$0")/comun.sh"
+REAL=$(real docker) || exit 127
+if inyectar falla-actualizar && [ -n "${LAB_ESTADO:-}" ] && [ ! -e "$LAB_ESTADO/falla-actualizar" ]; then
+    es_compose=; es_up=; app=; proxy=; inspector=
+    for x in "$@"; do
+        case "$x" in compose) es_compose=1 ;; up) es_up=1 ;; app) app=1 ;; proxy) proxy=1 ;; inspector) inspector=1 ;; esac
+    done
+    if [ -n "$es_compose" ] && [ -n "$es_up" ] && [ -n "$app" ] && [ -n "$proxy" ] && [ -z "$inspector" ]; then
+        "$REAL" "$@"
+        : > "$LAB_ESTADO/falla-actualizar"
+        if inyectar borrar-previas; then
+            for imagen in ${LAB_BORRAR_IMAGENES:-}; do
+                "$REAL" image rm --force "$imagen" >/dev/null
+            done
+        fi
+        echo "LAB: falla inyectada después de migrar" >&2
+        exit 1
+    fi
+fi
+exec "$REAL" "$@"

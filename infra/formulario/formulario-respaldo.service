@@ -1,0 +1,15 @@
+[Unit]
+Description=Respaldo automático del Formulario (formulario.py respaldar --automatico)
+Requires=docker.service
+After=docker.service formulario.service
+ConditionPathExists=/srv/formulario/instalacion.json
+
+[Service]
+Type=oneshot
+UMask=0077
+# Interrumpe brevemente proxy, app y PISEE (--mantenimiento). Comprueba el espacio antes de detener nada, escribe en
+# /srv/formulario-respaldos-automaticos/, verifica el respaldo y solo después conserva los tres más recientes.
+# Termina con código distinto de 0 si se cancela, si el respaldo o su verificación fallan, o si los servicios no
+# quedan sanos al reanudar. Nunca se instala habilitada (REINSTALACION_LIMPIA_FORMULARIO.md §11).
+ExecStart=/usr/bin/python3 /srv/formulario/bin/formulario.py respaldar --raiz /srv/formulario --automatico --mantenimiento --clave /srv/ddn-formulario-custodia/backup-encryption-key
+TimeoutStartSec=3600

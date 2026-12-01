@@ -36,8 +36,11 @@ def antivirus():
     while True:
         conn, _ = server.accept()
         with conn:
-            if conn.recv(64).startswith(b'zPING'):
+            orden = conn.recv(64)
+            if orden.startswith(b'zPING'):      # la aplicación
                 conn.sendall(b'PONG\0')
+            elif orden.startswith(b'nPING'):    # el healthcheck del Compose (desde 6f886eb, también por el socket)
+                conn.sendall(b'PONG\n')
 
 
 def inspector():

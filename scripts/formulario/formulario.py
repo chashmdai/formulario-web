@@ -14,12 +14,20 @@ montajes REALES de sus contenedores (`docker inspect`), los clasifica (preservar
 efímero) y BLOQUEA ante cualquier montaje no clasificado. El respaldo de la instalación anterior
 se escribe ya con el layout nuevo, de modo que migrar = restaurar un respaldo verificado.
 
+Actualización en sitio (desde un paquete DDN_RELEASE_V2): respaldo verificado, preservación de las imágenes de app e
+inspector en uso (etiqueta protectora y exportación con SHA-256), inspector nuevo, migración, app y proxy, verificación;
+ante cualquier fallo, reversión a las imágenes anteriores por ID (cargadas desde su exportación si faltan).
+Respaldo automático (`respaldar --automatico`): directorio hermano de la raíz, control de espacio antes de detener nada,
+verificación antes de la retención de tres. `respaldar --raiz`, `actualizar` y `restaurar` toman un bloqueo exclusivo
+sobre R.parent/.<nombre>.bloqueo: la segunda operación sobre la misma raíz se cancela.
+
 Invariantes: nunca dos nodos PISEE activos con la misma identidad; nunca se borra la instalación
 anterior (sus contenedores solo se detienen y su unidad systemd solo se deshabilita); nunca se
 revierte si la instalación nueva tiene datos posteriores sin respaldar. No imprime secretos.
 """
 import argparse
 import datetime
+import fcntl
 import gzip
 import hashlib
 import http.client
@@ -43,7 +51,18 @@ ESQUEMA = 'DDN_FORMULARIO_RESPALDO_V1'
 PAQUETE = Path(__file__).resolve().parents[2]
 INFRA = {'compose.yml': 'infra/formulario/compose.yml', 'Caddyfile': 'infra/ubuntu/Caddyfile.production',
          'mysql.cnf': 'infra/ubuntu/mysql.cnf', 'clamd.conf': 'infra/ubuntu/clamd.conf',
-         'formulario.service': 'infra/formulario/formulario.service'}
+         'formulario.service': 'infra/formulario/formulario.service',
+         # Respaldo automático: se copian a infra/ y nunca se instalan ni habilitan solas (§11 del procedimiento).
+         'formulario-respaldo.service': 'infra/formulario/formulario-respaldo.service',
+         'formulario-respaldo.timer': 'infra/formulario/formulario-respaldo.timer'}
+# Paquete de release con imagen del inspector (scripts/linux/empaquetar-release.py).
+MANIFIESTO_PAQUETE = 'DDN_RELEASE_V2'
+# Imágenes que renueva `actualizar` (servicio -> variable de formulario.env), en el orden en que se recrean.
+IMAGENES_ACTUALIZADAS = {'inspector': 'INSPECTOR_IMAGE', 'app': 'FORM_IMAGE'}
+# Respaldo automático: directorio hermano de la raíz, patrón propio y retención.
+PATRON_AUTOMATICO = re.compile(r'formulario-auto-(\d{8}T\d{6}Z)\.gpg')
+CONSERVAR_AUTOMATICOS = 3
+LIBRE_MINIMO_AUTOMATICO = 10 * 2 ** 30
 PISEE_PEM = 'pisee/runtime/certsX509-institucional/public.pem'
 # CA con la que el healthcheck del proxy (infra/formulario/compose.yml) verifica pki/proxy/server.crt:
 # la PRIMERA que exista, en este orden. Debe coincidir con el `test` de ese healthcheck.
@@ -124,6 +143,13 @@ DATOS_CIUDADANOS = ['citizen_submission', 'public_delivery', 'citizen_journey']
 
 class Rechazo(Exception):
     """Operación rechazada sin cambios adicionales; el mensaje nunca contiene secretos."""
+
+
+class ServiciosNoSanos(Rechazo):
+    """El respaldo quedó escrito y verificado, pero los servicios no quedaron sanos al reanudarlos."""
+    def __init__(self, mensaje, resumen):
+        super().__init__(mensaje)
+        self.resumen = resumen
 
 
 # ----------------------------------------------------------------------------- utilidades
@@ -211,6 +237,97 @@ def esperar_salud(ids, timeout=420):
             time.sleep(3)
     if pendientes:
         raise Rechazo('Tiempo de espera de salud agotado')
+
+
+# ----------------------------------------------------------------------------- identidad de imágenes
+# El ID local depende del almacén: con el snapshotter de containerd es el digest del manifiesto; con overlay2, el de
+# la configuración. Por eso se registra también el digest de configuración (leído del manifest.json del tar
+# exportado) y una imagen se acepta si coincide cualquiera de los dos.
+def imagen_local(ref):
+    """ID local de una imagen, o None si no está en el almacén."""
+    r = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref],
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return (r.stdout.decode().strip() or None) if r.returncode == 0 else None
+
+
+def config_de_tar(flujo):
+    """Digest de configuración (sha256:…) del manifest.json de un `docker save` (tar o tar.gz, en streaming)."""
+    try:
+        with tarfile.open(fileobj=flujo, mode='r|*') as tar:
+            for m in tar:
+                if m.name.lstrip('./') == 'manifest.json' and m.isfile():
+                    datos = json.loads(tar.extractfile(m).read())
+                    if not isinstance(datos, list) or len(datos) != 1 or not isinstance(datos[0].get('Config'), str):
+                        raise Rechazo('manifest.json de la imagen exportada con una forma no esperada')
+                    nombre = PurePosixPath(datos[0]['Config']).name.removesuffix('.json')
+                    if not re.fullmatch(r'[0-9a-f]{64}', nombre):
+                        raise Rechazo('manifest.json de la imagen exportada sin digest de configuración')
+                    return 'sha256:' + nombre
+    except (tarfile.TarError, OSError, EOFError, json.JSONDecodeError, AttributeError) as error:
+        raise Rechazo(f'Imagen exportada ilegible: {type(error).__name__}') from error
+    raise Rechazo('La imagen exportada no contiene manifest.json')
+
+
+def config_de_archivo(path):
+    with Path(path).open('rb') as f:
+        return config_de_tar(f)
+
+
+def config_de_imagen(ref):
+    proc = subprocess.Popen(['docker', 'save', ref], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        return config_de_tar(proc.stdout)
+    finally:
+        proc.stdout.close()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def coincide_imagen(ref, esperado):
+    """La imagen `ref` cargada es la registrada si su ID local o su digest de configuración coinciden."""
+    local = imagen_local(ref)
+    if not local:
+        return False
+    if local in (esperado.get('id'), esperado.get('config')):
+        return True
+    return bool(esperado.get('config')) and config_de_imagen(ref) == esperado['config']
+
+
+def exportar_imagen(ref, salida):
+    """`docker save` comprimido a un archivo NUEVO 0600, con su .sha256; devuelve SHA-256 y digest de configuración."""
+    salida = privado(salida, nuevo=True)
+    try:
+        with salida.open('xb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', compresslevel=6, mtime=0) as out:
+            salida.chmod(0o600)
+            proc = subprocess.Popen(['docker', 'save', ref], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            shutil.copyfileobj(proc.stdout, out, 1 << 20)
+            if proc.wait():
+                raise Rechazo(f'docker save de {ref} falló')
+        config = config_de_archivo(salida)
+    except BaseException:
+        salida.unlink(missing_ok=True)
+        raise
+    huella = sha256(salida)
+    escribir(salida.with_name(salida.name + '.sha256'), huella + '\n', 0o600)
+    return {'sha256': huella, 'config': config}
+
+
+def cargar_imagen(archivo, huella):
+    """Carga una exportación solo si su SHA-256 coincide con el registrado y con su archivo .sha256."""
+    archivo = Path(archivo)
+    lateral = archivo.with_name(archivo.name + '.sha256')
+    if not archivo.is_file() or not lateral.is_file() or lateral.read_text().strip() != huella or sha256(archivo) != huella:
+        raise Rechazo(f'Exportación {archivo.name} ausente o con SHA-256 distinto del registrado')
+    with gzip.open(archivo, 'rb') as datos:
+        proc = subprocess.Popen(['docker', 'load', '--quiet'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        try:
+            shutil.copyfileobj(datos, proc.stdin, 1 << 20)
+        finally:
+            proc.stdin.close()
+        if proc.wait():
+            raise Rechazo(f'docker load de {archivo.name} falló')
 
 
 # ----------------------------------------------------------------------------- inventario anterior
@@ -609,6 +726,10 @@ def ahora():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def sello_utc():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+
+
 def arrancar_ids(ids):
     if ids:
         run(['docker', 'start', *ids])
@@ -866,11 +987,17 @@ def restaurar(a):
             'conteosIguales': True, 'archivosRestaurados': len(manifiesto['archivos']) - 1}
 
 
-def commit_paquete():
+def manifiesto_paquete():
+    """manifiesto.json del paquete de release desde el que se ejecuta la herramienta, o None (repositorio)."""
     manifest = PAQUETE.parent / 'manifiesto.json'
-    if manifest.is_file():
-        return json.loads(manifest.read_text()).get('commit')
-    r = subprocess.run(['git', '-C', str(PAQUETE), 'rev-parse', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return json.loads(manifest.read_text()) if manifest.is_file() else None
+
+
+def commit_paquete():
+    manifest = manifiesto_paquete()
+    if manifest is not None:
+        return manifest.get('commit')
+    r =subprocess.run(['git', '-C', str(PAQUETE), 'rev-parse', 'HEAD'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     return r.stdout.decode().strip() or None
 
 
@@ -976,7 +1103,9 @@ def verificar(a):
         cierre = {'proxy': proxy_r, 'app': app_r}
         problemas += proxy_p + app_p
     return {'proyecto': n.proyecto, 'modo': 'validacion' if validacion else 'produccion', 'problemas': problemas,
-            'conteos': conteos, 'salud': salud, 'puertaSalida': puerta, 'cierreValidacion': cierre, 'ok': not problemas}
+            'conteos': conteos, 'salud': salud, 'puertaSalida': puerta, 'cierreValidacion': cierre,
+            # Dato informativo: su ausencia no es un problema de la instalación.
+            'respaldoAutomatico': ultimo_automatico(n.raiz), 'ok': not problemas}
 
 
 # ----------------------------------------------------------------------------- transición y reversión
@@ -1214,46 +1343,284 @@ def respaldar_nueva(raiz, salida, passfile, mantenimiento=True):
                                  ('inspector', 'INSPECTOR_IMAGE')]},
                     'baseDatos': base_datos(mysql), 'piseeIdentidad': n.env['PISEE_IDENTIDAD']}
             manifiesto = escribir_respaldo(salida, passfile, archivos, directorios, {'database.sql': dump}, meta)
-    finally:
+    except BaseException as error:
+        try:
+            arrancar_ids(list(reversed(activos)))
+        except Rechazo as reanudar:
+            raise Rechazo(f'{error}; además, servicios no sanos al reanudar: {reanudar}') from error
+        raise
+    reanudar = None
+    try:
         arrancar_ids(list(reversed(activos)))
+    except Rechazo as error:
+        reanudar = error
     leer_respaldo(salida, passfile)
-    return resumen_respaldo(salida, manifiesto)
+    resumen = resumen_respaldo(salida, manifiesto)
+    if reanudar:
+        # Respaldo escrito y verificado, pero el servicio quedó interrumpido: código de salida distinto de 0.
+        raise ServiciosNoSanos(f'Respaldo verificado ({salida.name}), pero los servicios no quedaron sanos al '
+                               f'reanudar: {reanudar}', resumen)
+    return resumen
+
+
+# ----------------------------------------------------------------------------- respaldo automático
+def directorio_automatico(raiz):
+    """Directorio hermano de la raíz (/srv/formulario -> /srv/formulario-respaldos-automaticos), fuera de los
+    respaldos y separado de los respaldos manuales e históricos."""
+    raiz = Path(raiz).absolute()
+    return raiz.parent / (raiz.name + '-respaldos-automaticos')
+
+
+def automaticos(directorio):
+    """Respaldos automáticos completos (archivo con el patrón propio y su .sha256), del más antiguo al más reciente.
+    Solo existen con ese nombre si se verificaron: se escriben con un nombre temporal y se renombran después."""
+    directorio = Path(directorio)
+    if not directorio.is_dir():
+        return []
+    return sorted(p for p in directorio.iterdir()
+                  if PATRON_AUTOMATICO.fullmatch(p.name) and p.is_file() and not p.is_symlink()
+                  and p.with_name(p.name + '.sha256').is_file())
+
+
+def ultimo_automatico(raiz):
+    previos = automaticos(directorio_automatico(raiz))
+    if not previos:
+        return None
+    p = previos[-1]
+    fecha = datetime.datetime.strptime(PATRON_AUTOMATICO.fullmatch(p.name).group(1), '%Y%m%dT%H%M%SZ')
+    return {'archivo': str(p), 'fecha': fecha.strftime('%Y-%m-%dT%H:%M:%SZ'), 'bytes': p.stat().st_size,
+            'sha256': p.with_name(p.name + '.sha256').read_text().strip()}
+
+
+def bytes_arbol(path):
+    total = 0
+    for base, _, nombres in os.walk(path):
+        for nombre in nombres:
+            p = Path(base) / nombre
+            if p.is_file() and not p.is_symlink():
+                total += p.stat().st_size
+    return total
+
+
+def estimar_respaldo(n):
+    base = int(n.sql("SELECT COALESCE(SUM(data_length+index_length),0) FROM information_schema.tables "
+                     "WHERE table_schema='formulario_publico'") or 0)
+    return base + bytes_arbol(n.raiz / 'store') + bytes_arbol(n.raiz / 'config')
+
+
+def espacio_automatico(n, directorio):
+    """Antes de interrumpir el servicio: libre >= 2 x (último automático verificado o estimación) + 2 GiB, y que
+    después del respaldo queden al menos 10 GiB libres."""
+    previos = automaticos(directorio)
+    tamano_previsto = previos[-1].stat().st_size if previos else estimar_respaldo(n)
+    libre = shutil.disk_usage(directorio).free
+    requerido = 2 * tamano_previsto + 2 * GIB
+    informe = {'libre': libre, 'requerido': requerido, 'previsto': tamano_previsto,
+               'base': 'ultimo-automatico' if previos else 'estimacion'}
+    if libre < requerido or libre - tamano_previsto < LIBRE_MINIMO_AUTOMATICO:
+        raise Rechazo(f'Espacio insuficiente para el respaldo automático en {directorio}: libres {libre} bytes, '
+                      f'requeridos {requerido} y al menos {LIBRE_MINIMO_AUTOMATICO} libres después; '
+                      'cancelado sin detener servicios')
+    return informe
+
+
+def retener_automaticos(directorio):
+    """Conserva los CONSERVAR_AUTOMATICOS más recientes; borra solo archivos con el patrón propio y su .sha256."""
+    borrados = []
+    for p in automaticos(directorio)[:-CONSERVAR_AUTOMATICOS]:
+        p.unlink()
+        p.with_name(p.name + '.sha256').unlink(missing_ok=True)
+        borrados.append(p.name)
+    return borrados
+
+
+def respaldar_automatico(raiz, passfile, mantenimiento):
+    n = Instalacion(raiz)
+    directorio = privado(directorio_automatico(n.raiz))
+    directorio.mkdir(mode=0o700, exist_ok=True)
+    directorio.chmod(0o700)
+    espacio = espacio_automatico(n, directorio)
+    sello = sello_utc()
+    final = directorio / f'formulario-auto-{sello}.gpg'
+    temporal = directorio / f'.parcial-formulario-auto-{sello}.gpg'
+    if final.exists():
+        raise Rechazo(f'{final.name} ya existe')
+    pendiente = None
+    try:
+        resumen = respaldar_nueva(n.raiz, temporal, passfile, mantenimiento)
+    except ServiciosNoSanos as error:
+        resumen, pendiente = error.resumen, error
+    except BaseException:
+        # Generación o verificación fallida: solo se elimina el temporal; los anteriores quedan intactos.
+        for p in (temporal, temporal.with_name(temporal.name + '.sha256')):
+            p.unlink(missing_ok=True)
+        raise
+    os.replace(temporal, final)
+    os.replace(temporal.with_name(temporal.name + '.sha256'), final.with_name(final.name + '.sha256'))
+    resumen = {**resumen, 'archivo': str(final), 'espacio': espacio, 'borrados': retener_automaticos(directorio),
+               'conservados': [p.name for p in automaticos(directorio)]}
+    if pendiente:
+        raise ServiciosNoSanos(f'{pendiente} (respaldo conservado como {final.name})', resumen)
+    return resumen
+
+
+# ----------------------------------------------------------------------------- bloqueo por raíz
+def bloquear(raiz, operacion):
+    """Bloqueo exclusivo sobre R.parent/.<nombre>.bloqueo (hermano de la raíz: existe antes de `restaurar` y queda
+    fuera de los respaldos). La segunda operación sobre la misma raíz se cancela con el motivo. El descriptor queda
+    abierto hasta que termina el proceso."""
+    raiz = Path(raiz).absolute()
+    ruta = privado(raiz.parent / ('.' + raiz.name + '.bloqueo'))
+    fd = os.open(ruta, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        try:
+            dueno = json.loads(os.pread(fd, 4096, 0) or b'{}')
+        except ValueError:
+            dueno = {}
+        os.close(fd)
+        raise Rechazo(f'Otra operación ({dueno.get("operacion", "desconocida")}, pid {dueno.get("pid", "?")}, desde '
+                      f'{dueno.get("desde", "?")}) está en curso sobre {raiz}: {operacion} cancelada sin cambios')
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, json.dumps({'operacion': operacion, 'pid': os.getpid(), 'desde': ahora()}).encode(), 0)
+    return fd
+
+
+# ----------------------------------------------------------------------------- actualización
+def imagenes_actualizacion(a):
+    """Imágenes nuevas de app e inspector: las del manifiesto del paquete (cargadas y con identidad comprobada) o,
+    solo para forzar, --imagen-app/--imagen-inspector. Se resuelve antes de cambiar nada."""
+    manifiesto = manifiesto_paquete()
+    registradas = {}
+    if manifiesto is not None:
+        if manifiesto.get('schema') != MANIFIESTO_PAQUETE or not manifiesto.get('imagenInspectorId'):
+            raise Rechazo('Paquete sin imagen del inspector (se requiere un manifiesto ' + MANIFIESTO_PAQUETE + ')')
+        registradas = {'app': {'ref': manifiesto['imagen'], 'id': manifiesto['imagenId'], 'config': manifiesto.get('imagenConfig')},
+                       'inspector': {'ref': manifiesto['imagenInspector'], 'id': manifiesto['imagenInspectorId'],
+                                     'config': manifiesto.get('imagenInspectorConfig')}}
+    nuevas = {}
+    for svc, forzada in (('app', a.imagen_app), ('inspector', a.imagen_inspector)):
+        if forzada:
+            ref, esperado = forzada, None
+        elif svc in registradas:
+            ref, esperado = registradas[svc]['ref'], registradas[svc]
+        else:
+            raise Rechazo('Sin manifiesto de paquete: indicar --imagen-app e --imagen-inspector')
+        local = imagen_local(ref)
+        if not local:
+            raise Rechazo(f'Imagen de {svc} no cargada ({ref}): cargar la imagen del paquete con docker load')
+        if esperado and not coincide_imagen(ref, esperado):
+            raise Rechazo(f'La imagen cargada de {svc} ({ref}) no es la del paquete (ni su ID ni su digest de configuración coinciden)')
+        nuevas[svc] = {'id': local, 'ref': ref, 'forzada': bool(forzada)}
+    return nuevas
+
+
+def preservar_imagenes(n, sello, destino):
+    """Etiqueta protectora, exportación comprimida con SHA-256 y registro en instalacion.json de las imágenes de app e
+    inspector EN USO, antes de cambiar nada."""
+    previas = {}
+    for svc, variable in IMAGENES_ACTUALIZADAS.items():
+        c = n.contenedor(svc)
+        if not c or not c['State']['Running']:
+            raise Rechazo(f'{svc} no está activo: no se puede identificar la imagen en uso')
+        en_uso = c['Image']
+        if imagen_local(n.env[variable]) != en_uso:
+            raise Rechazo(f'La imagen en uso de {svc} no coincide con {variable} de formulario.env')
+        etiqueta = f'formulario-previo/{svc}:{sello.lower()}'
+        run(['docker', 'tag', en_uso, etiqueta])
+        exportada = exportar_imagen(etiqueta, destino / f'formulario-preactualizacion-{sello}-{svc}.tar.gz')
+        previas[svc] = {'id': en_uso, 'config': exportada['config'], 'etiqueta': etiqueta,
+                        'exportacion': str(destino / f'formulario-preactualizacion-{sello}-{svc}.tar.gz'),
+                        'sha256': exportada['sha256']}
+    n.datos['imagenesPreservadas'] = {'fecha': ahora(), **previas}
+    n.guardar()
+    return previas
+
+
+def recuperar_imagen(previa):
+    """Imagen anterior disponible: en el almacén local o, si no, cargada desde su exportación y comprobada."""
+    if imagen_local(previa['id']):
+        return 'local'
+    cargar_imagen(previa['exportacion'], previa['sha256'])
+    if not coincide_imagen(previa['etiqueta'], previa):
+        raise Rechazo(f'La imagen cargada desde {Path(previa["exportacion"]).name} no es la registrada')
+    return 'exportacion'
+
+
+def revertir_actualizacion(raiz, env, infra, binario, previas):
+    """Restaura formulario.env, infra/ y bin/ y recrea inspector, app y proxy con las imágenes anteriores por ID."""
+    raiz = Path(raiz)
+    escribir(raiz / 'formulario.env', env, 0o600)
+    for p in (raiz / 'infra').iterdir():
+        if p.is_file() and p.name not in infra:
+            p.unlink()
+    for nombre, data in infra.items():
+        escribir(raiz / 'infra' / nombre, data, 0o644)
+    escribir(raiz / 'bin/formulario.py', binario, 0o700)
+    resultado = {'imagenes': {}}
+    valores = leer_env(raiz / 'formulario.env')
+    for svc, variable in IMAGENES_ACTUALIZADAS.items():
+        resultado['imagenes'][svc] = recuperar_imagen(previas[svc])
+        if not imagen_local(valores[variable]):
+            # formulario.env nombraba la imagen por una etiqueta que ya no existe (o el almacén le asignó otro ID local):
+            # se fija el ID local de la imagen recuperada, por su etiqueta protectora.
+            valores[variable] = imagen_local(previas[svc]['etiqueta'])
+            escribir(raiz / 'formulario.env', ''.join(f'{k}={v}\n' for k, v in valores.items()), 0o600)
+            resultado.setdefault('envAjustado', []).append(variable)
+    # --force-recreate: los archivos montados (Caddyfile restaurado) se reemplazan con un inodo nuevo.
+    Instalacion(raiz).compose('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '300',
+                              'inspector', 'app', 'proxy')
+    resultado['servicios'] = 'inspector, app y proxy anteriores sanos'
+    return resultado
 
 
 def actualizar(a):
     requiere_root()
     n = Instalacion(a.raiz)
     passfile = clave(a.clave)
+    nuevas = imagenes_actualizacion(a)  # antes de cambiar nada: paquete con inspector e imágenes cargadas
     destino = Path(a.respaldos).absolute()
-    archivo = destino / ('formulario-preactualizacion-' + datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '.gpg')
-    informe = {'respaldo': respaldar_nueva(a.raiz, archivo, passfile)}
+    sello = sello_utc()
+    informe = {'imagenesNuevas': nuevas,
+               'respaldo': respaldar_nueva(a.raiz, destino / f'formulario-preactualizacion-{sello}.gpg', passfile)}
+    previas = preservar_imagenes(n, sello, destino)
+    informe['imagenesAnteriores'] = previas
     anterior_env = (n.raiz / 'formulario.env').read_bytes()
     anterior_infra = {p.name: p.read_bytes() for p in (n.raiz / 'infra').iterdir() if p.is_file()}
     anterior_bin = (n.raiz / 'bin/formulario.py').read_bytes()
     try:
         instalar_infra(n.raiz)
         valores = leer_env(n.raiz / 'formulario.env')
-        valores['FORM_IMAGE'] = a.imagen_app
+        for svc, variable in IMAGENES_ACTUALIZADAS.items():
+            valores[variable] = nuevas[svc]['id']
         escribir(n.raiz / 'formulario.env', ''.join(f'{k}={v}\n' for k, v in valores.items()), 0o600)
         n = Instalacion(a.raiz)
+        # Orden: inspector nuevo sano, migración, app y proxy (recreados: el Caddyfile pudo cambiar), verificación.
+        n.compose('up', '-d', '--no-deps', '--wait', '--wait-timeout', '300', 'inspector')
         n.compose('--profile', 'migracion', 'run', '--rm', 'migrar')
-        n.compose('up', '-d', '--no-deps', '--wait', '--wait-timeout', '300', 'app', 'proxy')
+        n.compose('up', '-d', '--no-deps', '--force-recreate', '--wait', '--wait-timeout', '300', 'app', 'proxy')
         v = verificar(argparse.Namespace(raiz=a.raiz))
         if not v['ok']:
             raise Rechazo('; '.join(v['problemas']))
         n.datos['actualizaciones'] = n.datos.get('actualizaciones', []) + [
-            {'fecha': ahora(), 'imagen': a.imagen_app, 'respaldo': informe['respaldo']['sha256'], 'commit': commit_paquete()}]
+            {'fecha': ahora(), 'imagen': nuevas['app']['id'], 'respaldo': informe['respaldo']['sha256'], 'commit': commit_paquete(),
+             'imagenesAnteriores': {s: {k: p[k] for k in ('id', 'config', 'etiqueta', 'exportacion', 'sha256')} for s, p in previas.items()},
+             'imagenesNuevas': {s: m['id'] for s, m in nuevas.items()}}]
         n.guardar()
         informe['verificacion'] = v
         return informe
-    except Rechazo as error:
-        escribir(n.raiz / 'formulario.env', anterior_env, 0o600)
-        for nombre, data in anterior_infra.items():
-            escribir(n.raiz / 'infra' / nombre, data, 0o644)
-        escribir(n.raiz / 'bin/formulario.py', anterior_bin, 0o700)
-        Instalacion(a.raiz).compose('up', '-d', '--no-deps', '--wait', '--wait-timeout', '300', 'app', 'proxy', check=False)
-        # Flyway solo avanza: las migraciones son aditivas y la imagen anterior sigue siendo compatible.
-        raise Rechazo(f'Actualización revertida a la imagen anterior: {error}') from error
+    except Exception as error:  # cualquier fallo, no solo Rechazo, pasa por la reversión
+        informe['error'] = str(error) if isinstance(error, Rechazo) else f'{type(error).__name__}: {str(error)[:300]}'
+        try:
+            informe['reversion'] = revertir_actualizacion(a.raiz, anterior_env, anterior_infra, anterior_bin, previas)
+        except Exception as fallo:
+            informe['reversion'] = {'error': str(fallo) if isinstance(fallo, Rechazo) else f'{type(fallo).__name__}: {str(fallo)[:300]}'}
+            raise Rechazo('Actualización fallida y REVERSIÓN FALLIDA (intervención manual): '
+                          + json.dumps(informe, default=str, ensure_ascii=False)) from error
+        # Flyway solo avanza: las migraciones son aditivas y las imágenes anteriores siguen siendo compatibles.
+        raise Rechazo('Actualización revertida a las imágenes anteriores: '
+                      + json.dumps(informe, default=str, ensure_ascii=False)) from error
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -1284,7 +1651,10 @@ def main(argv=None):
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument('--legado')
     g.add_argument('--raiz')
-    s.add_argument('--salida', required=True)
+    destino = s.add_mutually_exclusive_group(required=True)
+    destino.add_argument('--salida')
+    destino.add_argument('--automatico', action='store_true',
+                         help='Solo con --raiz: <raiz>-respaldos-automaticos/, control de espacio y retención de 3')
     s.add_argument('--clave', required=True)
     s.add_argument('--mantenimiento', action='store_true', help='Detiene brevemente proxy, app y PISEE')
     s.add_argument('--ignorar-montaje', action='append', default=[], help=SOLO_LAB)
@@ -1320,19 +1690,31 @@ def main(argv=None):
     s.add_argument('--respaldo-nuevo')
     s.add_argument('--unidad-legado', default='ddn-formulario-produccion.service')
     s.add_argument('--sin-systemd', action='store_true', help='SOLO LAB: tolerar la ausencia de systemctl')
-    s = sub.add_parser('actualizar', help='Respaldo verificado + imagen nueva + migración + verificación')
+    s = sub.add_parser('actualizar', help='Respaldo verificado + imágenes preservadas + inspector y app nuevos + migración + verificación')
     s.add_argument('--raiz', required=True)
-    s.add_argument('--imagen-app', required=True)
+    s.add_argument('--imagen-app', help='Solo para forzar: por defecto, la imagen del manifiesto del paquete')
+    s.add_argument('--imagen-inspector', help='Solo para forzar: por defecto, la imagen del manifiesto del paquete')
     s.add_argument('--clave', required=True)
     s.add_argument('--respaldos', required=True)
     a = p.parse_args(argv)
+    if a.accion == 'respaldar' and a.automatico and a.legado:
+        p.error('--automatico solo se admite con --raiz')
+    bloqueo = None
     try:
+        if a.accion in ('restaurar', 'actualizar') or (a.accion == 'respaldar' and a.raiz):
+            # respaldar, actualizar y restaurar nunca corren a la vez sobre la misma raíz.
+            requiere_root()
+            bloqueo = bloquear(a.raiz, a.accion + (' --automatico' if getattr(a, 'automatico', False) else ''))
         if a.accion == 'plan':
             r = plan(a)
         elif a.accion == 'respaldar':
             requiere_root()
-            r = (respaldar_legado(a.legado, a.salida, clave(a.clave), a.mantenimiento, ignorar=a.ignorar_montaje) if a.legado
-                 else respaldar_nueva(a.raiz, a.salida, clave(a.clave), a.mantenimiento))
+            if a.legado:
+                r = respaldar_legado(a.legado, a.salida, clave(a.clave), a.mantenimiento, ignorar=a.ignorar_montaje)
+            elif a.automatico:
+                r = respaldar_automatico(a.raiz, clave(a.clave), a.mantenimiento)
+            else:
+                r = respaldar_nueva(a.raiz, a.salida, clave(a.clave), a.mantenimiento)
         elif a.accion == 'verificar-respaldo':
             m = leer_respaldo(a.archivo, clave(a.clave))
             r = resumen_respaldo(Path(a.archivo).absolute(), m)
@@ -1354,6 +1736,9 @@ def main(argv=None):
         print(json.dumps({'ok': False, 'error': str(error) if isinstance(error, Rechazo) else type(error).__name__ + ': ' + str(error)[:200]},
                          ensure_ascii=False), file=sys.stderr)
         return 1
+    finally:
+        if bloqueo is not None:
+            os.close(bloqueo)
     print(json.dumps(r, indent=2, default=str))
     return 1 if isinstance(r, dict) and (r.get('bloqueos') or r.get('ok') is False) else 0
 

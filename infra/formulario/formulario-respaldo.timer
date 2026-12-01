@@ -1,0 +1,10 @@
+[Unit]
+Description=Respaldo automático diario del Formulario (04:10, hora de Chile)
+
+[Timer]
+OnCalendar=*-*-* 04:10:00 America/Santiago
+Persistent=false
+Unit=formulario-respaldo.service
+
+[Install]
+WantedBy=timers.target

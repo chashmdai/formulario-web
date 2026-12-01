@@ -2,6 +2,19 @@
 
 15/11/2026, America/Santiago. **`/srv/formulario` es la instalación definitiva del Formulario.** Este documento es el procedimiento vigente para crearla desde la instalación anterior y para operarla después (instalación, actualización, respaldo y recuperación). Sustituye, para la instalación nueva, a `scripts/ubuntu/*` y a los Compose `infra/ubuntu/compose*.yml` (que siguen sirviendo solo a la instalación anterior mientras exista). **No ejecutado en producción.** La ejecución requiere autorización del operador y una ventana coordinada con SIGER.
 
+> **Adenda (01/12/2026, SIGER 0.9.1, gate A08a): ejecutada en producción el 15-16/11/2026.** El texto de las
+> secciones 1 a 9 y del anexo se conserva tal como se escribió antes de ejecutarlo ("No ejecutado en producción" era
+> cierto entonces). Evidencia (HV-03, inventario de solo lectura del responsable, 01/12/2026): DDN-UBUNTU opera desde el
+> 15-16/11/2026 en `/srv/formulario` (proyecto `formulario`, commit `6f886eb`), según `instalacion.json` y el respaldo
+> de origen `formulario-transicion-20261116T000516Z.gpg`; la herramienta instalada coincide con la de `release-6f886eb`
+> (SHA-256 `13ccac28…`); el inspector en servicio es el `inspector.py` de `c67e359` (SHA-256 `f997639a…`, el mismo de
+> `6f886eb`), porque el paquete de entonces no traía su imagen; no había respaldo periódico de la instalación
+> definitiva. Docker de DDN-UBUNTU: `Storage Driver: overlayfs`, `driver-type: io.containerd.snapshotter.v1` (dato del
+> responsable). Servidor físico con un LV de 100 GiB (72 GiB libres). **Desde 0.9.1 el procedimiento vigente para
+> actualizar es la [sección 10](#10-actualización-en-sitio-srvformulario) y para el respaldo periódico la
+> [sección 11](#11-respaldo-automático)**; `ACTUALIZACION_UBUNTU_PRODUCCION.md` queda como histórico de la instalación
+> anterior (su sección 0 sigue describiendo qué trae la versión).
+
 ## 1. Qué cambia
 
 | Antes (`/srv/ddn-formulario-produccion`) | Ahora (`/srv/formulario`) |
@@ -85,7 +98,8 @@ Detiene los escritores de la instalación nueva y solo continúa si **demuestra*
 | Respaldo | `formulario.py respaldar --raiz /srv/formulario --salida <externo>/f.gpg --clave K --mantenimiento` |
 | Verificar respaldo | `formulario.py verificar-respaldo --archivo <f.gpg> --clave K` |
 | Recuperación | `formulario.py restaurar --archivo <f.gpg> --clave K --raiz <raíz NUEVA> --imagen-app <imagen>` + `arrancar` (con el origen dañado detenido) |
-| Actualización | desde el paquete nuevo: `formulario.py actualizar --raiz /srv/formulario --imagen-app <imagen> --clave K --respaldos <externo>` (respaldo verificado previo, migración, recreación de app/proxy, verificación; vuelve a la imagen anterior si falla) |
+| Actualización | **sección 10** (desde un paquete `DDN_RELEASE_V2`: `formulario.py actualizar --raiz /srv/formulario --clave K --respaldos <externo>`; renueva app e inspector y revierte a las imágenes anteriores si falla) |
+| Respaldo automático | **sección 11** (`formulario.py respaldar --raiz /srv/formulario --automatico --mantenimiento --clave K`, por un timer que solo se activa con autorización) |
 
 El respaldo de la instalación nueva usa el mismo formato y la misma restauración que la migración: la recuperación queda ensayada cada vez que se migra o se prueba un respaldo.
 
@@ -121,6 +135,144 @@ Cada punto se comprueba en DDN-UBUNTU **antes** de `transicion` y se registra (h
 4. Ensayo en `/srv/formulario-ensayo` (sección 4, paso 3) con componentes reales (R3, R4, R6); eliminarlo después solo con recursos de su proyecto.
 5. Ventana autorizada (R7): `python3 "$F" transicion --legado /srv/ddn-formulario-produccion --clave "$K" --respaldos <externo> --raiz /srv/formulario --imagen-app <ID de la imagen cargada>` (subredes acordadas en R4).
 6. Aceptación: `python3 /srv/formulario/bin/formulario.py verificar --raiz /srv/formulario`, unidades (R5), dominio público y contraseña temporal. Ante cualquier duda: `revertir`.
+
+## 10. Actualización en sitio (`/srv/formulario`)
+
+Vigente desde SIGER 0.9.1 (gate A08a). Se ejecuta como root en DDN-UBUNTU, **después** del paso U de SIGER (D73), en
+una ventana autorizada y con todo lo nuevo apagado. No cambia identidad, firmas, confianza ACK, certificados,
+credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágenes de **app** e **inspector**, `infra/`,
+`bin/` y el esquema (Flyway solo avanza). Qué trae cada versión: [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md), sección 0.
+
+Variables: `PKG=<paquete>` (`release-<sha12>` copiado desde el equipo de build), `F=$PKG/fuente/scripts/formulario/formulario.py`,
+`K=/srv/ddn-formulario-custodia/backup-encryption-key`, `E=<medio externo>`.
+
+**10.1 Paquete.** Generado con `scripts/linux/empaquetar-release.py --commit <SHA con CI 3/3> --destino <externo>/release-<sha12>`
+(equipo de build, nunca la VM). Trae `imagen-app.tar.gz`, `imagen-inspector.tar.gz`, `fuente/`, `manifiesto.json`
+(`DDN_RELEASE_V2`) y `SHA256SUMS`. En DDN-UBUNTU:
+```bash
+cd "$PKG" && sha256sum -c SHA256SUMS && python3 -c 'import json;m=json.load(open("manifiesto.json"));print(m["schema"],m["commit"],m["inspectorSha256"])'
+```
+Debe decir `DDN_RELEASE_V2`, el commit esperado y todas las líneas `OK`. Un paquete sin imagen del inspector
+(`DDN_RELEASE_V1`) se rechaza en `actualizar`.
+
+**10.2 Carga de las dos imágenes.**
+```bash
+gunzip -c "$PKG/imagen-app.tar.gz" | docker load
+gunzip -c "$PKG/imagen-inspector.tar.gz" | docker load
+docker image inspect --format '{{.Id}}' "$(python3 -c 'import json;print(json.load(open("'"$PKG"'/manifiesto.json"))["imagen"])')"
+```
+El ID de cada imagen debe ser `imagenId` (o `imagenConfig`) del manifiesto; lo mismo `imagenInspector`. El ID local
+depende del almacén de Docker (containerd en DDN-UBUNTU); el digest de configuración, no: `actualizar` acepta la imagen
+si coincide cualquiera de los dos y, si no, se detiene sin cambiar nada.
+
+**10.3 Espacio (LV de 100 GiB).** Antes de la ventana, con `df -h /srv /var/lib/docker`, `du -sh /srv/formulario/store`
+y `docker system df`. Se necesita a la vez, en el mismo sistema de archivos: el respaldo previo (≈ el último respaldo
+verificado, si va al disco local), las dos exportaciones de las imágenes en uso (≈ 0,5 GiB en total), las dos imágenes
+nuevas cargadas (≈ 1,3 GiB en el almacén), el ensayo de 10.4 (≈ `store` + 3 veces la base + 2 GiB, solo mientras
+existe) y al menos 10 GiB libres al terminar. Si no cabe, no se libera espacio borrando respaldos ni la instalación:
+se detiene y se consulta.
+
+**10.4 Ensayo aislado del último respaldo** (raíz, proyecto, puertos y subredes propios; producción sigue en servicio):
+```bash
+python3 /srv/formulario/bin/formulario.py respaldar --raiz /srv/formulario --salida "$E/formulario-pre-$(date -u +%Y%m%dT%H%M%SZ).gpg" --clave "$K" --mantenimiento
+python3 "$F" restaurar --archivo "$E/formulario-pre-<sello>.gpg" --clave "$K" --raiz /srv/formulario-ensayo \
+  --proyecto formulario-ensayo --puerto 30445 --puerto-validacion 30446 \
+  --subred-salida 10.203.77.0/28 --subred-pisee 10.203.78.0/29 \
+  --imagen-app <imagenId del manifiesto> --imagen-inspector <imagenInspectorId del manifiesto>
+python3 "$F" arrancar --raiz /srv/formulario-ensayo --validacion
+python3 "$F" verificar --raiz /srv/formulario-ensayo --validacion
+```
+`restaurar` importa la base y aplica las migraciones nuevas con la imagen candidata (por ejemplo V13 -> V14); `verificar
+--validacion` debe terminar con `"ok": true` (sin nodo PISEE, recepción e integración cerradas). Se puede usar también
+el último respaldo automático verificado (sección 11). Después se borran **solo** los recursos del ensayo:
+```bash
+python3 "$F" detener --raiz /srv/formulario-ensayo
+docker compose -p formulario-ensayo down
+docker volume rm formulario-ensayo_mysql-data
+rm -rf /srv/formulario-ensayo /srv/.formulario-ensayo.bloqueo
+```
+Nunca `down -v` ni un nombre de proyecto distinto de `formulario-ensayo`.
+
+**10.5 Actualizar** (ventana; interrumpe el servicio durante el respaldo previo y la recreación):
+```bash
+python3 "$F" actualizar --raiz /srv/formulario --clave "$K" --respaldos "$E"
+```
+Toma las imágenes del manifiesto (`--imagen-app` e `--imagen-inspector` existen solo para forzar) y, en este orden:
+(1) comprueba que estén cargadas y sean las del paquete; (2) respaldo verificado `formulario-preactualizacion-<UTC>.gpg`
+en `$E`; (3) preserva las imágenes de app e inspector **en uso** (deben coincidir con `formulario.env`): etiqueta
+`formulario-previo/<servicio>:<utc>`, exportación `formulario-preactualizacion-<UTC>-<servicio>.tar.gz` con su
+`.sha256` en `$E` y registro de sus ID en `instalacion.json` (`imagenesPreservadas`); (4) copia `infra/` (incluidas las
+unidades de la sección 11, sin instalarlas) y `bin/`, y cambia en `formulario.env` **solo** `FORM_IMAGE` e
+`INSPECTOR_IMAGE`; (5) inspector nuevo (`up --wait`), migración, app y proxy recreados, `verificar`; (6) registra en
+`instalacion.json` (`actualizaciones`) las imágenes anteriores y nuevas, el respaldo y el commit. `respaldar`,
+`actualizar` y `restaurar` toman el bloqueo `/srv/.formulario.bloqueo`: si el respaldo automático está en curso,
+`actualizar` se cancela sin cambios (repetir al terminar).
+
+**10.6 Verificación.**
+```bash
+python3 /srv/formulario/bin/formulario.py verificar --raiz /srv/formulario
+docker exec "$(docker ps -q --filter label=com.docker.compose.project=formulario --filter label=com.docker.compose.service=inspector)" sha256sum /opt/inspector.py
+```
+`"ok": true` con los seis servicios sanos; el `inspector.py` en servicio igual a `inspectorSha256` del manifiesto;
+Flyway en la versión del paquete (`flywayMaxima`).
+
+**10.7 Aceptación.** Dominio público y contraseña temporal operativos, un recorrido sin enviar, SIGER informado y su
+PULL sin errores; las funciones nuevas siguen apagadas (ver la sección 0 de ACTUALIZACION_UBUNTU_PRODUCCION.md).
+
+**10.8 Reversión.** Automática: ante cualquier falla después de preservar (también una excepción inesperada),
+`actualizar` restaura `formulario.env`, `infra/` y `bin/` y recrea inspector, app y proxy con las imágenes anteriores
+**por ID**; si una ya no está en el almacén, la carga desde su exportación (comprobando su SHA-256 y su identidad).
+Termina con código distinto de 0 y, si la reversión misma falla, lo dice ("REVERSIÓN FALLIDA": intervención manual).
+La base queda en la versión nueva: las migraciones son aditivas y la versión anterior funciona sobre ella (acreditado en
+LAB con `6f886eb` sobre V14). Si un problema aparece **después** de la aceptación: poner en `formulario.env` los ID de
+`imagenesPreservadas` de `instalacion.json` (cargar antes sus exportaciones si faltan, `gunzip -c … | docker load`) y
+`docker compose --project-name formulario --env-file /srv/formulario/formulario.env -f /srv/formulario/infra/compose.yml up -d --no-deps --force-recreate inspector app proxy`;
+`infra/` y `bin/` anteriores están en el paquete anterior. Restaurar datos solo con `restaurar` en una raíz **nueva**
+(sección 6).
+
+## 11. Respaldo automático
+
+Política (SIGER 0.9.1, A08a): **diario a las 04:10 (America/Santiago)**, con
+`formulario.py respaldar --raiz /srv/formulario --automatico --mantenimiento --clave /srv/ddn-formulario-custodia/backup-encryption-key`:
+
+- Escribe en `/srv/formulario-respaldos-automaticos/` (modo 0700; separado de los respaldos manuales e históricos)
+  `formulario-auto-<UTC>.gpg` y su `.sha256`, con el formato y la verificación de `verificar-respaldo`.
+- **Antes de detener nada** comprueba el espacio: libre ≥ 2 × el último respaldo automático verificado (o, si no hay,
+  una estimación de la base, `store/` y `config/`) + 2 GiB, y al menos 10 GiB libres después del respaldo. Si no se
+  cumple, cancela con el motivo y código distinto de 0, sin interrumpir el servicio.
+- Interrumpe brevemente proxy, app y PISEE (`--mantenimiento`) y los reanuda; si no quedan sanos, termina con código
+  distinto de 0 aunque el respaldo quede escrito y verificado (systemd lo muestra como falla).
+- Genera el respaldo con un nombre temporal, lo verifica y solo entonces lo renombra y conserva los **tres** automáticos
+  verificados más recientes. Si falla la generación o la verificación, borra solo el temporal y conserva los anteriores.
+  Solo borra archivos con su propio patrón en ese directorio.
+- Toma el bloqueo `/srv/.formulario.bloqueo`: si hay un `actualizar`, `restaurar` u otro respaldo sobre la misma raíz,
+  se cancela con su motivo.
+- `formulario.py verificar` informa el último respaldo automático (fecha, tamaño y SHA-256) como dato, sin contarlo
+  como falla.
+- No reemplaza la **copia externa**, que sigue siendo manual del responsable (respaldos y clave en el mismo servidor no
+  protegen ante su pérdida): copiar periódicamente el último `formulario-auto-*.gpg` con su `.sha256` al medio externo y
+  comprobarlo con `verificar-respaldo` allí.
+
+Unidades versionadas `infra/formulario/formulario-respaldo.service` (oneshot) y `formulario-respaldo.timer`
+(`OnCalendar=*-*-* 04:10:00 America/Santiago`, `Persistent=false`). `actualizar` las copia a `/srv/formulario/infra/`;
+**nunca se instalan ni se habilitan solas**. El timer de respaldo de la instalación anterior no se reutiliza.
+
+Instalación, sin habilitar:
+```bash
+install -m 0644 /srv/formulario/infra/formulario-respaldo.service /srv/formulario/infra/formulario-respaldo.timer /etc/systemd/system/
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/formulario-respaldo.service /etc/systemd/system/formulario-respaldo.timer
+systemctl is-enabled formulario-respaldo.timer   # disabled
+```
+Prueba manual (opcional; interrumpe el servicio unos instantes): `systemctl start formulario-respaldo.service` y
+`journalctl -u formulario-respaldo.service -n 50`.
+
+Activación, **solo con autorización expresa del responsable**:
+```bash
+systemctl enable --now formulario-respaldo.timer
+systemctl list-timers formulario-respaldo.timer
+```
+Desactivación: `systemctl disable --now formulario-respaldo.timer` (los respaldos existentes se conservan).
 
 ## Anexo: validación en LAB (15/11/2026)
 

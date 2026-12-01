@@ -1,0 +1,14 @@
+#!/bin/sh
+# SOLO LABORATORIO: envoltorio de gpg (ver comun.sh). Inyección:
+#   falla-verificacion      todo descifrado (--decrypt) termina con código 2 sin leer nada: la verificación falla.
+. "$(dirname "$0")/comun.sh"
+REAL=$(real gpg) || exit 127
+if inyectar falla-verificacion; then
+    for x in "$@"; do
+        if [ "$x" = "--decrypt" ]; then
+            echo "LAB: verificación fallida inyectada" >&2
+            exit 2
+        fi
+    done
+fi
+exec "$REAL" "$@"

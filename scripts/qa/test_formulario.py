@@ -969,5 +969,563 @@ class PaqueteReleaseTest(unittest.TestCase):
                 self.assertIn('docs/' + enlace, docs, f'{doc} enlaza {enlace}, que no viaja en el paquete')
 
 
+
+# ----------------------------------------------------------------------------- A08a (SIGER 0.9.1)
+def tar_docker_save(almacen, config_hex, comprimir=False):
+    """Salida sintética de `docker save` de los dos almacenes: containerd (layout OCI, Config en blobs/sha256/) y
+    overlay2 (Config <hex>.json en la raíz)."""
+    import io as _io
+    import gzip as _gzip
+    import tarfile as _tarfile
+    raw = _io.BytesIO()
+    with _tarfile.open(fileobj=raw, mode='w') as tar:
+        def agregar(nombre, datos):
+            info = _tarfile.TarInfo(nombre)
+            info.size = len(datos)
+            tar.addfile(info, _io.BytesIO(datos))
+        if almacen == 'containerd':
+            agregar('blobs/sha256/' + config_hex, b'{}')
+            agregar('index.json', b'{"schemaVersion":2}')
+            agregar('oci-layout', b'{"imageLayoutVersion":"1.0.0"}')
+            agregar('manifest.json', json.dumps([{'Config': 'blobs/sha256/' + config_hex, 'RepoTags': ['x:1'], 'Layers': []}]).encode())
+        else:
+            agregar('manifest.json', json.dumps([{'Config': config_hex + '.json', 'RepoTags': ['x:1'], 'Layers': []}]).encode())
+            agregar(config_hex + '.json', b'{}')
+    datos = raw.getvalue()
+    return _gzip.compress(datos) if comprimir else datos
+
+
+CFG = 'c' * 64
+MAN = 'sha256:' + 'a' * 64
+
+
+class IdentidadImagenTest(unittest.TestCase):
+    """Punto 4 del GO: identidad por ID local o digest de configuración, sin depender del almacén."""
+    def test_digest_de_configuracion_en_ambos_almacenes_y_comprimido(self):
+        import io as _io
+        for almacen in ['containerd', 'overlay2']:
+            for gz in [False, True]:
+                self.assertEqual(f.config_de_tar(_io.BytesIO(tar_docker_save(almacen, CFG, gz))), 'sha256:' + CFG)
+        with self.assertRaises(f.Rechazo):
+            f.config_de_tar(_io.BytesIO(b'no es un tar'))
+
+    def comprobar(self, local, esperado, config_guardada):
+        import io as _io
+        with patch.object(f, 'imagen_local', return_value=local), \
+                patch.object(f, 'config_de_imagen', side_effect=lambda ref: f.config_de_tar(_io.BytesIO(config_guardada))):
+            return f.coincide_imagen('ref', esperado)
+
+    def test_containerd_id_es_el_manifiesto(self):
+        guardada = tar_docker_save('containerd', CFG)
+        self.assertTrue(self.comprobar(MAN, {'id': MAN, 'config': 'sha256:' + CFG}, guardada))
+        # Otro ID local (otra carga, otro manifiesto) con la misma configuración: se acepta por el digest.
+        self.assertTrue(self.comprobar('sha256:' + 'b' * 64, {'id': MAN, 'config': 'sha256:' + CFG}, guardada))
+
+    def test_overlay2_id_es_la_configuracion(self):
+        guardada = tar_docker_save('overlay2', CFG)
+        self.assertTrue(self.comprobar('sha256:' + CFG, {'id': MAN, 'config': 'sha256:' + CFG}, guardada))
+
+    def test_ni_id_ni_configuracion_coinciden_se_rechaza(self):
+        for almacen in ['containerd', 'overlay2']:
+            otra = tar_docker_save(almacen, 'd' * 64)
+            self.assertFalse(self.comprobar('sha256:' + 'e' * 64, {'id': MAN, 'config': 'sha256:' + CFG}, otra))
+        self.assertFalse(self.comprobar(None, {'id': MAN, 'config': 'sha256:' + CFG}, tar_docker_save('overlay2', CFG)))
+
+
+class PaqueteTemporal:
+    """PAQUETE = <tmp>/fuente con manifiesto.json en <tmp> (como un paquete de release extraído)."""
+    def __init__(self, manifiesto):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        (base / 'fuente').mkdir()
+        if manifiesto is not None:
+            (base / 'manifiesto.json').write_text(json.dumps(manifiesto))
+        self.patch = patch.object(f, 'PAQUETE', base / 'fuente')
+
+    def __enter__(self):
+        self.patch.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.patch.stop()
+        self.temp.cleanup()
+
+
+def manifiesto_v2(**extra):
+    return {'schema': 'DDN_RELEASE_V2', 'commit': 'f' * 40, 'imagen': 'ddn-formulario:fff', 'imagenId': 'sha256:' + '1' * 64,
+            'imagenConfig': 'sha256:' + '2' * 64, 'imagenInspector': 'ddn-formulario-inspector:fff',
+            'imagenInspectorId': 'sha256:' + '3' * 64, 'imagenInspectorConfig': 'sha256:' + '4' * 64,
+            'inspectorSha256': '5' * 64, **extra}
+
+
+class ManifiestoPaqueteTest(unittest.TestCase):
+    def args(self, **kw):
+        return argparse.Namespace(**{'imagen_app': None, 'imagen_inspector': None, **kw})
+
+    def test_commit_paquete_y_lectores_aceptan_v2(self):
+        with PaqueteTemporal(manifiesto_v2()):
+            self.assertEqual(f.commit_paquete(), 'f' * 40)
+            self.assertEqual(f.manifiesto_paquete()['schema'], 'DDN_RELEASE_V2')
+            with patch.object(f, 'imagen_local', side_effect=lambda ref: 'sha256:' + ('1' if 'inspector' not in ref else '3') * 64), \
+                    patch.object(f, 'coincide_imagen', return_value=True):
+                nuevas = f.imagenes_actualizacion(self.args())
+        self.assertEqual(nuevas['app']['id'], 'sha256:' + '1' * 64)
+        self.assertEqual(nuevas['inspector']['id'], 'sha256:' + '3' * 64)
+
+    def test_paquete_sin_imagen_de_inspector_se_rechaza(self):
+        anterior = {'schema': 'DDN_RELEASE_V1', 'commit': 'f' * 40, 'imagen': 'x', 'imagenId': 'sha256:' + '1' * 64}
+        for manifiesto in [anterior, manifiesto_v2(imagenInspectorId=None)]:
+            with PaqueteTemporal(manifiesto), patch.object(f, 'imagen_local', return_value='sha256:' + '1' * 64), \
+                    patch.object(f, 'coincide_imagen', return_value=True):
+                with self.assertRaisesRegex(f.Rechazo, 'sin imagen del inspector'):
+                    f.imagenes_actualizacion(self.args())
+                # Ni forzando la imagen se acepta un paquete sin inspector.
+                with self.assertRaisesRegex(f.Rechazo, 'sin imagen del inspector'):
+                    f.imagenes_actualizacion(self.args(imagen_inspector='otra'))
+
+    def test_imagen_cargada_que_no_es_la_del_paquete_se_rechaza(self):
+        with PaqueteTemporal(manifiesto_v2()), patch.object(f, 'imagen_local', return_value='sha256:' + '9' * 64), \
+                patch.object(f, 'config_de_imagen', return_value='sha256:' + '8' * 64):
+            with self.assertRaisesRegex(f.Rechazo, 'no es la del paquete'):
+                f.imagenes_actualizacion(self.args())
+
+    def test_imagen_no_cargada_y_sin_paquete(self):
+        with PaqueteTemporal(manifiesto_v2()), patch.object(f, 'imagen_local', return_value=None):
+            with self.assertRaisesRegex(f.Rechazo, 'no cargada'):
+                f.imagenes_actualizacion(self.args())
+        with PaqueteTemporal(None), patch.object(f, 'imagen_local', return_value='sha256:' + '7' * 64):
+            with self.assertRaisesRegex(f.Rechazo, 'indicar --imagen-app e --imagen-inspector'):
+                f.imagenes_actualizacion(self.args(imagen_app='a'))
+            forzadas = f.imagenes_actualizacion(self.args(imagen_app='a', imagen_inspector='i'))
+        self.assertTrue(forzadas['app']['forzada'] and forzadas['inspector']['forzada'])
+
+
+ID_APP_ANTES, ID_INS_ANTES = 'sha256:' + 'a1' * 32, 'sha256:' + 'b1' * 32
+ID_APP_NUEVA, ID_INS_NUEVA = 'sha256:' + 'a2' * 32, 'sha256:' + 'b2' * 32
+
+
+class ActualizacionTest(unittest.TestCase):
+    """actualizar: paquete, preservación, orden, reversión por ID y recuperación desde la exportación."""
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.raiz, self.respaldos = base / 'formulario', base / 'respaldos'
+        (self.raiz / 'infra').mkdir(parents=True)
+        (self.raiz / 'bin').mkdir()
+        self.respaldos.mkdir()
+        (self.raiz / 'instalacion.json').write_text('{"version": 1}')
+        self.env = (f'COMPOSE_PROJECT_NAME=formulario\nFORMULARIO_RAIZ={self.raiz}\nFORM_IMAGE={ID_APP_ANTES}\n'
+                    f'PROXY_IMAGE=sha256:{"c" * 64}\nINSPECTOR_IMAGE={ID_INS_ANTES}\nFORM_HOSTNAME=h\n')
+        (self.raiz / 'formulario.env').write_text(self.env)
+        for nombre in ['compose.yml', 'Caddyfile', 'mysql.cnf', 'clamd.conf', 'formulario.service', 'validacion.yml',
+                       'Caddyfile.validacion']:
+            (self.raiz / 'infra' / nombre).write_text('anterior ' + nombre)
+        self.infra_antes = {p.name: p.read_bytes() for p in (self.raiz / 'infra').iterdir()}
+        (self.raiz / 'bin/formulario.py').write_text('herramienta anterior')
+        self.almacen = {ID_APP_ANTES, ID_INS_ANTES, ID_APP_NUEVA, ID_INS_NUEVA}
+        self.etiquetas, self.eventos, self.falla, self.falla_reversion = {}, [], None, False
+        self.contenedores = {'app': ID_APP_ANTES, 'inspector': ID_INS_ANTES}
+        self.patches = [
+            patch.object(f, 'requiere_root'), patch.object(f, 'clave', side_effect=lambda p: Path(p)),
+            patch.object(f, 'respaldar_nueva', side_effect=self.respaldo),
+            patch.object(f, 'imagenes_actualizacion', return_value={'app': {'id': ID_APP_NUEVA}, 'inspector': {'id': ID_INS_NUEVA}}),
+            patch.object(f, 'imagen_local', side_effect=self.local),
+            patch.object(f, 'exportar_imagen', side_effect=self.exportar),
+            patch.object(f, 'cargar_imagen', side_effect=self.cargar),
+            patch.object(f, 'coincide_imagen', side_effect=lambda ref, esp: self.local(ref) in (esp['id'], esp['config'])),
+            patch.object(f, 'run', side_effect=self.docker),
+            patch.object(f, 'contenedores', side_effect=self.listar),
+            patch.object(f, 'verificar', side_effect=lambda a: self.eventos.append(('verificar',)) or {'ok': True, 'problemas': []}),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.temp.cleanup()
+
+    def respaldo(self, raiz, salida, passfile, mantenimiento=True):
+        self.eventos.append(('respaldo',))
+        return {'sha256': 'r' * 64}
+
+    def local(self, ref):
+        ref = self.etiquetas.get(ref, ref)
+        return ref if ref in self.almacen else None
+
+    def exportar(self, ref, salida):
+        self.eventos.append(('exportar', ref))
+        salida.write_text('exportada ' + self.etiquetas[ref] + ' ' + ref)
+        return {'sha256': 'e' * 64, 'config': 'sha256:cfg-' + self.etiquetas[ref]}
+
+    def cargar(self, archivo, huella):
+        self.eventos.append(('cargar', Path(archivo).name))
+        self.assertEqual(huella, 'e' * 64)
+        _, imagen, etiqueta = Path(archivo).read_text().split()
+        self.almacen.add(imagen)
+        self.etiquetas[etiqueta] = imagen  # docker load restaura la etiqueta protectora
+
+    def listar(self, proyecto, activos=False):
+        return [{'Id': svc, 'Image': imagen, 'State': {'Running': True},
+                 'Config': {'Labels': {'com.docker.compose.service': svc}}} for svc, imagen in self.contenedores.items()]
+
+    def docker(self, args, **kw):
+        if args[:2] == ['docker', 'tag']:
+            self.etiquetas[args[3]] = args[2]
+            self.eventos.append(('etiqueta', args[3]))
+            return ''
+        if args[:2] == ['docker', 'compose']:
+            accion = [x for x in args[7:] if not x.endswith('.yml') and x != '-f']  # tras --project-name y --env-file
+            reversion = 'inspector' in accion and 'app' in accion
+            self.eventos.append(('compose', ' '.join(accion)))
+            env = f.leer_env(self.raiz / 'formulario.env')
+            if 'up' in accion:
+                for svc in ['inspector', 'app']:
+                    if svc in accion:
+                        if not self.local(env[f.IMAGENES_ACTUALIZADAS[svc]]):
+                            raise f.Rechazo(f'imagen de {svc} inexistente')
+                        self.contenedores[svc] = self.local(env[f.IMAGENES_ACTUALIZADAS[svc]])
+                if reversion and self.falla_reversion:
+                    raise f.Rechazo('reversión imposible')
+                if not reversion and 'app' in accion and self.falla:
+                    error, self.falla = self.falla, None
+                    if self.borrar_previas:
+                        self.almacen -= {ID_APP_ANTES, ID_INS_ANTES}
+                        self.etiquetas = {k: v for k, v in self.etiquetas.items() if v not in (ID_APP_ANTES, ID_INS_ANTES)}
+                    raise error
+            return ''
+        return ''
+
+    def ejecutar(self, falla=None, borrar_previas=False):
+        self.falla, self.borrar_previas = falla, borrar_previas
+        return f.actualizar(argparse.Namespace(raiz=str(self.raiz), clave='k', respaldos=str(self.respaldos),
+                                               imagen_app=None, imagen_inspector=None))
+
+    def test_orden_preservacion_y_solo_cambian_las_dos_imagenes(self):
+        informe = self.ejecutar()
+        tipos = [e[0] for e in self.eventos]
+        self.assertLess(tipos.index('respaldo'), tipos.index('exportar'))
+        composes = [e[1] for e in self.eventos if e[0] == 'compose']
+        self.assertEqual(len(composes), 3)
+        self.assertTrue(composes[0].startswith('up') and composes[0].endswith('inspector'), composes)
+        self.assertIn('migrar', composes[1])
+        self.assertIn('--force-recreate', composes[2])
+        self.assertTrue(composes[2].endswith('app proxy'), composes)
+        self.assertEqual(self.contenedores, {'app': ID_APP_NUEVA, 'inspector': ID_INS_NUEVA})
+        antes, despues = f.leer_env(io_text(self.env)), f.leer_env(self.raiz / 'formulario.env')
+        self.assertEqual({k for k in despues if despues[k] != antes.get(k)}, {'FORM_IMAGE', 'INSPECTOR_IMAGE'})
+        self.assertEqual((despues['FORM_IMAGE'], despues['INSPECTOR_IMAGE']), (ID_APP_NUEVA, ID_INS_NUEVA))
+        datos = json.loads((self.raiz / 'instalacion.json').read_text())
+        preservadas = datos['imagenesPreservadas']
+        self.assertEqual((preservadas['app']['id'], preservadas['inspector']['id']), (ID_APP_ANTES, ID_INS_ANTES))
+        for svc in ['app', 'inspector']:
+            self.assertTrue(preservadas[svc]['etiqueta'].startswith(f'formulario-previo/{svc}:'))
+            self.assertTrue(Path(preservadas[svc]['exportacion']).is_file())
+        ultima = datos['actualizaciones'][-1]
+        self.assertEqual(ultima['imagenesNuevas'], {'app': ID_APP_NUEVA, 'inspector': ID_INS_NUEVA})
+        self.assertEqual(ultima['imagenesAnteriores']['inspector']['id'], ID_INS_ANTES)
+        self.assertEqual(informe['imagenesAnteriores']['app']['id'], ID_APP_ANTES)
+        # Las unidades del respaldo automático se copian a infra/ (no se instalan).
+        self.assertTrue((self.raiz / 'infra/formulario-respaldo.timer').is_file())
+
+    def comprobar_revertida(self):
+        self.assertEqual((self.raiz / 'formulario.env').read_text(), self.env)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.raiz / 'infra').iterdir()}, self.infra_antes)
+        self.assertEqual((self.raiz / 'bin/formulario.py').read_text(), 'herramienta anterior')
+        self.assertEqual(self.contenedores, {'app': ID_APP_ANTES, 'inspector': ID_INS_ANTES})
+        ultima = [e[1] for e in self.eventos if e[0] == 'compose'][-1]
+        self.assertIn('--force-recreate', ultima)
+        self.assertTrue(ultima.endswith('inspector app proxy'), ultima)
+
+    def test_falla_despues_de_migrar_revierte_inspector_app_y_proxy_por_id(self):
+        with self.assertRaisesRegex(f.Rechazo, 'revertida a las imágenes anteriores'):
+            self.ejecutar(f.Rechazo('app no quedó saludable'))
+        self.comprobar_revertida()
+        self.assertNotIn('cargar', [e[0] for e in self.eventos])
+
+    def test_cualquier_excepcion_revierte(self):
+        with self.assertRaisesRegex(f.Rechazo, 'revertida'):
+            self.ejecutar(KeyError('inesperado'))
+        self.comprobar_revertida()
+
+    def test_imagenes_anteriores_borradas_se_recuperan_desde_la_exportacion(self):
+        with self.assertRaisesRegex(f.Rechazo, 'revertida'):
+            self.ejecutar(f.Rechazo('falla'), borrar_previas=True)
+        self.assertEqual(sorted(e[1] for e in self.eventos if e[0] == 'cargar'),
+                         sorted(Path(p).name for p in [json.loads((self.raiz / 'instalacion.json').read_text())
+                                                       ['imagenesPreservadas'][s]['exportacion'] for s in ['app', 'inspector']]))
+        self.comprobar_revertida()
+
+    def test_etiqueta_de_formulario_env_borrada_se_fija_al_id_recuperado(self):
+        self.env = self.env.replace(ID_APP_ANTES, 'ddn-formulario:anterior')
+        (self.raiz / 'formulario.env').write_text(self.env)
+        self.etiquetas['ddn-formulario:anterior'] = ID_APP_ANTES
+        with self.assertRaises(f.Rechazo) as error:
+            self.ejecutar(f.Rechazo('falla'), borrar_previas=True)
+        informe = json.loads(str(error.exception).split('anteriores: ', 1)[1])
+        self.assertEqual(informe['reversion']['envAjustado'], ['FORM_IMAGE'])
+        despues = f.leer_env(self.raiz / 'formulario.env')
+        self.assertEqual(despues['FORM_IMAGE'], ID_APP_ANTES)
+        self.assertEqual({k: v for k, v in despues.items() if k != 'FORM_IMAGE'},
+                         {k: v for k, v in f.leer_env(io_text(self.env)).items() if k != 'FORM_IMAGE'})
+        self.assertEqual(self.contenedores, {'app': ID_APP_ANTES, 'inspector': ID_INS_ANTES})
+
+    def test_reversion_fallida_se_informa_y_sale_distinto_de_cero(self):
+        self.falla_reversion = True
+        with self.assertRaisesRegex(f.Rechazo, 'REVERSIÓN FALLIDA'):
+            self.ejecutar(f.Rechazo('falla'))
+        self.falla_reversion = True
+        self.falla = f.Rechazo('falla')
+        self.borrar_previas = False
+        (self.raiz / 'formulario.env').write_text(self.env)
+        with patch.object(f, 'bloquear', return_value=None):
+            self.assertEqual(f.main(['actualizar', '--raiz', str(self.raiz), '--clave', 'k', '--respaldos',
+                                     str(self.respaldos)]), 1)
+
+    def test_paquete_sin_inspector_se_rechaza_antes_de_respaldar(self):
+        with patch.object(f, 'imagenes_actualizacion', side_effect=f.Rechazo('Paquete sin imagen del inspector')):
+            with self.assertRaises(f.Rechazo):
+                self.ejecutar()
+        self.assertEqual(self.eventos, [])
+
+    def test_imagen_en_uso_distinta_de_formulario_env_bloquea_antes_de_cambiar(self):
+        self.contenedores['app'] = ID_APP_NUEVA
+        with self.assertRaisesRegex(f.Rechazo, 'no coincide con FORM_IMAGE'):
+            self.ejecutar()
+        self.assertEqual((self.raiz / 'formulario.env').read_text(), self.env)
+        self.assertNotIn('compose', [e[0] for e in self.eventos])
+
+
+def io_text(texto):
+    ruta = Path(tempfile.mkdtemp()) / 'env'
+    ruta.write_text(texto)
+    return ruta
+
+
+class RespaldoAutomaticoTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.raiz = base / 'formulario'
+        self.raiz.mkdir()
+        (self.raiz / 'instalacion.json').write_text('{}')
+        (self.raiz / 'formulario.env').write_text('COMPOSE_PROJECT_NAME=formulario\n')
+        self.dir = base / 'formulario-respaldos-automaticos'
+        self.dir.mkdir()
+        self.ajenos = {'notas.txt': 'ajeno', 'formulario-auto-manual.gpg': 'ajeno',
+                       'formulario-auto-20200101T000000Z.gpg.bak': 'ajeno', 'formulario-20200101T000000Z.gpg': 'ajeno'}
+        for nombre, texto in self.ajenos.items():
+            (self.dir / nombre).write_text(texto)
+        self.sellos = iter(f'202612{d:02d}T041000Z' for d in range(1, 30))
+        self.llamadas, self.falla = [], None
+        self.libre = 500 * f.GIB
+        self.patches = [patch.object(f, 'sello_utc', side_effect=lambda: next(self.sellos)),
+                        patch.object(f, 'respaldar_nueva', side_effect=self.respaldo),
+                        patch.object(f, 'estimar_respaldo', return_value=10 ** 6),
+                        patch.object(f.shutil, 'disk_usage', side_effect=lambda p: shutil._ntuple_diskusage(10 ** 13, 0, self.libre))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.temp.cleanup()
+
+    def respaldo(self, raiz, salida, passfile, mantenimiento=True):
+        self.llamadas.append(Path(salida).name)
+        Path(salida).write_bytes(b'cifrado' * 100)
+        Path(salida).with_name(Path(salida).name + '.sha256').write_text('h' * 64 + '\n')
+        if self.falla:
+            raise self.falla
+        return {'archivo': str(salida), 'sha256': 'h' * 64}
+
+    def correr(self):
+        return f.respaldar_automatico(self.raiz, Path('k'), True)
+
+    def conservados(self):
+        return sorted(p.name for p in self.dir.iterdir() if f.PATRON_AUTOMATICO.fullmatch(p.name))
+
+    def ajenos_intactos(self):
+        for nombre, texto in self.ajenos.items():
+            self.assertEqual((self.dir / nombre).read_text(), texto, nombre)
+
+    def test_cuatro_ejecuciones_dejan_tres_y_no_tocan_ajenos(self):
+        for _ in range(4):
+            r = self.correr()
+        self.assertEqual(self.conservados(), [f'formulario-auto-202612{d:02d}T041000Z.gpg' for d in (2, 3, 4)])
+        self.assertEqual(r['borrados'], ['formulario-auto-20261201T041000Z.gpg'])
+        self.assertFalse((self.dir / 'formulario-auto-20261201T041000Z.gpg.sha256').exists())
+        self.assertTrue(all(n.startswith('.parcial-formulario-auto-') for n in self.llamadas))
+        self.assertFalse([p for p in self.dir.iterdir() if p.name.startswith('.parcial')])
+        self.ajenos_intactos()
+        ultimo = f.ultimo_automatico(self.raiz)
+        self.assertEqual((ultimo['fecha'], ultimo['sha256']), ('2026-12-04T04:10:00Z', 'h' * 64))
+
+    def test_verificacion_fallida_conserva_los_anteriores_y_borra_solo_el_temporal(self):
+        for _ in range(3):
+            self.correr()
+        antes = self.conservados()
+        self.falla = f.Rechazo('Descifrado o integridad GPG fallidos')
+        with self.assertRaisesRegex(f.Rechazo, 'GPG'):
+            self.correr()
+        self.assertEqual(self.conservados(), antes)
+        self.assertFalse([p for p in self.dir.iterdir() if p.name.startswith('.parcial')])
+        self.ajenos_intactos()
+
+    def test_espacio_insuficiente_cancela_sin_detener_nada(self):
+        for libre in [3 * f.GIB, 10 * f.GIB]:  # menos de 2x+2 GiB, o menos de 10 GiB libres después
+            self.libre = libre
+            with self.assertRaisesRegex(f.Rechazo, 'Espacio insuficiente'):
+                self.correr()
+        self.assertEqual(self.llamadas, [])
+        self.libre = 500 * f.GIB
+        self.correr()
+        # Con un automático previo, la base del cálculo es su tamaño.
+        with patch.object(f, 'estimar_respaldo', side_effect=AssertionError('no debe estimar')):
+            self.assertEqual(self.correr()['espacio']['base'], 'ultimo-automatico')
+
+    def test_servicios_no_sanos_conserva_el_respaldo_verificado_y_sale_distinto_de_cero(self):
+        self.falla = f.ServiciosNoSanos('servicios no sanos', {'sha256': 'h' * 64})
+        with self.assertRaises(f.ServiciosNoSanos):
+            self.correr()
+        self.assertEqual(self.conservados(), ['formulario-auto-20261201T041000Z.gpg'])
+
+    def test_automatico_solo_con_raiz(self):
+        with self.assertRaises(SystemExit):
+            f.main(['respaldar', '--legado', '/x', '--automatico', '--clave', 'k'])
+        with self.assertRaises(SystemExit):
+            f.main(['respaldar', '--raiz', '/x', '--automatico', '--salida', '/y', '--clave', 'k'])
+
+
+class RespaldoReanudacionTest(unittest.TestCase):
+    """Tras un respaldo con --mantenimiento, servicios no sanos al reanudar = código distinto de 0."""
+    def test_reanudacion_fallida(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp) / 'formulario'
+            (raiz / 'store').mkdir(parents=True)
+            (raiz / 'store/obj').write_text('x')
+            (raiz / 'formulario.env').write_text('COMPOSE_PROJECT_NAME=formulario\nFORM_HOSTNAME=h\nFORM_HTTPS_PORT=1\n'
+                                                 + ''.join(f'{k}=i\n' for k in ['FORM_IMAGE', 'PROXY_IMAGE', 'PISEE_IMAGE',
+                                                                               'MYSQL_IMAGE', 'ANTIVIRUS_IMAGE', 'INSPECTOR_IMAGE',
+                                                                               'PISEE_IDENTIDAD']))
+            (raiz / 'instalacion.json').write_text('{}')
+            contenedor = lambda proyecto, activos=False: [  # noqa: E731
+                {'Id': s, 'Image': 'i', 'State': {'Running': True}, 'Config': {'Labels': {'com.docker.compose.service': s}}}
+                for s in ['mysql', 'app', 'proxy']]
+            def escribir(salida, *a):
+                Path(salida).write_text('r')
+                Path(salida).with_name(Path(salida).name + '.sha256').write_text('h' * 64 + '\n')
+                return {'archivos': {}, 'baseDatos': {'flyway': '14', 'conteos': {}}}
+            with patch.object(f, 'contenedores', side_effect=contenedor), patch.object(f, 'detener'), \
+                    patch.object(f, 'arrancar_ids', side_effect=f.Rechazo('app no quedó saludable')), \
+                    patch.object(f, 'volcar', side_effect=lambda m, c: Path(c) / 'database.sql'), \
+                    patch.object(f, 'base_datos', return_value={}), patch.object(f, 'escribir_respaldo', side_effect=escribir), \
+                    patch.object(f, 'leer_respaldo'), patch.object(f, 'resumen_respaldo', return_value={'sha256': 'x'}), \
+                    patch.object(f, 'requiere_root'), patch.object(f, 'clave', side_effect=lambda p: Path(p)), \
+                    patch.object(f, 'estimar_respaldo', return_value=10 ** 6), \
+                    patch.object(f.shutil, 'disk_usage', return_value=shutil._ntuple_diskusage(10 ** 13, 0, 10 ** 12)):
+                with self.assertRaisesRegex(f.ServiciosNoSanos, 'no quedaron sanos'):
+                    f.respaldar_nueva(raiz, Path(tmp) / 'r.gpg', Path('k'))
+                self.assertEqual(f.main(['respaldar', '--raiz', str(raiz), '--salida', str(Path(tmp) / 'r2.gpg'),
+                                         '--clave', 'k', '--mantenimiento']), 1)
+                self.assertEqual(f.main(['respaldar', '--raiz', str(raiz), '--automatico', '--clave', 'k',
+                                         '--mantenimiento']), 1)
+                automaticos = f.automaticos(f.directorio_automatico(raiz))
+                self.assertEqual(len(automaticos), 1)  # el respaldo verificado se conserva aunque se informe la falla
+
+
+class BloqueoTest(unittest.TestCase):
+    def test_segunda_operacion_sobre_la_misma_raiz_se_cancela_con_su_motivo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            raiz = Path(tmp) / 'formulario'
+            fd = f.bloquear(raiz, 'respaldar --automatico')
+            try:
+                self.assertTrue((Path(tmp) / '.formulario.bloqueo').is_file())
+                llamadas = []
+                with patch.object(f, 'requiere_root'), \
+                        patch.object(f, 'actualizar', side_effect=lambda a: llamadas.append('actualizar') or {}), \
+                        patch.object(f, 'restaurar', side_effect=lambda a: llamadas.append('restaurar') or {}), \
+                        patch.object(f, 'respaldar_nueva', side_effect=lambda *a: llamadas.append('respaldar') or {}), \
+                        patch.object(f, 'clave', side_effect=lambda p: Path(p)), \
+                        patch('sys.stderr', new_callable=__import__('io').StringIO) as err:
+                    for argv in [['actualizar', '--raiz', str(raiz), '--clave', 'k', '--respaldos', tmp],
+                                 ['restaurar', '--archivo', 'a', '--clave', 'k', '--raiz', str(raiz), '--imagen-app', 'x'],
+                                 ['respaldar', '--raiz', str(raiz), '--salida', tmp + '/s.gpg', '--clave', 'k']]:
+                        self.assertEqual(f.main(argv), 1)
+                    self.assertEqual(llamadas, [])
+                    self.assertIn('respaldar --automatico', err.getvalue())
+                    self.assertIn('cancelada sin cambios', err.getvalue())
+                    # Otra raíz no se bloquea.
+                    self.assertEqual(f.main(['respaldar', '--raiz', tmp + '/otra', '--salida', tmp + '/o.gpg', '--clave', 'k']), 0)
+                    self.assertEqual(llamadas, ['respaldar'])
+            finally:
+                os.close(fd)
+            # Liberado el primero, la operación procede.
+            segundo = f.bloquear(raiz, 'actualizar')
+            os.close(segundo)
+
+
+class UnidadesRespaldoTest(unittest.TestCase):
+    def test_contenido_y_copia_a_infra(self):
+        servicio = (ROOT / 'infra/formulario/formulario-respaldo.service').read_text()
+        timer = (ROOT / 'infra/formulario/formulario-respaldo.timer').read_text()
+        self.assertIn('Type=oneshot', servicio)
+        self.assertIn('ExecStart=/usr/bin/python3 /srv/formulario/bin/formulario.py respaldar --raiz /srv/formulario '
+                      '--automatico --mantenimiento --clave /srv/ddn-formulario-custodia/backup-encryption-key', servicio)
+        self.assertNotIn('[Install]', servicio)  # solo el timer se habilita, y nunca de forma automática
+        self.assertIn('OnCalendar=*-*-* 04:10:00 America/Santiago', timer)
+        self.assertIn('Persistent=false', timer)
+        self.assertIn('WantedBy=timers.target', timer)
+        self.assertEqual(f.INFRA['formulario-respaldo.service'], 'infra/formulario/formulario-respaldo.service')
+        self.assertEqual(f.INFRA['formulario-respaldo.timer'], 'infra/formulario/formulario-respaldo.timer')
+
+    @unittest.skipUnless(shutil.which('systemd-analyze'), 'sin systemd-analyze')
+    def test_systemd_analyze(self):
+        r = subprocess.run(['systemd-analyze', 'verify', str(ROOT / 'infra/formulario/formulario-respaldo.service'),
+                            str(ROOT / 'infra/formulario/formulario-respaldo.timer')], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = subprocess.run(['systemd-analyze', 'calendar', '*-*-* 04:10:00 America/Santiago'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class EnvoltoriosLabTest(unittest.TestCase):
+    """Los envoltorios docker y gpg del LAB, sin variable de inyección o sin la marca del contenedor de herramientas,
+    se comportan igual que el binario real (argumentos, entrada, salida, error y código)."""
+    MARCA = Path('/run/ddn-lab-herramientas')
+
+    def setUp(self):
+        if self.MARCA.exists():
+            self.skipTest('marca del contenedor de herramientas presente')
+        self.temp = tempfile.TemporaryDirectory()
+        self.real = Path(self.temp.name) / 'real'
+        self.real.mkdir()
+        for nombre in ['docker', 'gpg']:
+            p = self.real / nombre
+            p.write_text('#!/bin/sh\nprintf "%s|" "$0" "$@"; echo; cat; echo error-real >&2; exit ${CODIGO:-0}\n')
+            p.chmod(0o755)
+        self.estado = Path(self.temp.name) / 'estado'
+        self.estado.mkdir()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def correr(self, binario, args, envoltorio, extra):
+        ruta = (str(ROOT / 'infra/formulario/lab/bin') + ':' if envoltorio else '') + str(self.real) + ':/usr/bin:/bin'
+        env = {'PATH': ruta, 'CODIGO': '3', **extra}
+        r = subprocess.run([binario, *args], input=b'entrada', capture_output=True, env=env,
+                           executable=shutil.which(binario, path=ruta))
+        return r.returncode, r.stdout, r.stderr
+
+    def test_inertes_sin_las_dos_condiciones(self):
+        casos = [('docker', ['compose', '-p', 'x', 'up', '-d', '--force-recreate', 'app', 'proxy']),
+                 ('docker', ['image', 'rm', 'x']), ('gpg', ['--batch', '--decrypt', 'f.gpg'])]
+        for extra in [{}, {'LAB_INYECCION': 'falla-actualizar,borrar-previas,falla-verificacion',
+                           'LAB_ESTADO': str(self.estado), 'LAB_BORRAR_IMAGENES': 'sha256:x'}]:
+            for binario, args in casos:
+                with self.subTest(binario=binario, args=args, extra=bool(extra)):
+                    self.assertEqual(self.correr(binario, args, True, extra), self.correr(binario, args, False, extra))
+        self.assertEqual(list(self.estado.iterdir()), [])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,11 @@
+# SOLO LABORATORIO (formulario.py --overlay, escenario `actualizacion` de scripts/qa/lab_migracion.py): nodo PISEE y
+# ClamAV simulados; el inspector es el REAL de la imagen instalada (INSPECTOR_IMAGE), con su aislamiento.
+services:
+  pisee:
+    image: ${LAB_STUB_IMAGE:?Imagen Python del laboratorio}
+    entrypoint: [python3, /lab/stub.py, pisee]
+    volumes: ["${LAB_STUB:?stub.py}:/lab/stub.py:ro"]
+  antivirus:
+    image: ${LAB_STUB_IMAGE}
+    entrypoint: [python3, /lab/stub.py, antivirus]
+    volumes: ["${LAB_STUB}:/lab/stub.py:ro"]

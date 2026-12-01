@@ -1,5 +1,7 @@
 # Actualización de producción Ubuntu — procedimiento vigente
 
+> **Histórico: aplica a `/srv/ddn-formulario-produccion`; vigente: [REINSTALACION_LIMPIA_FORMULARIO.md](REINSTALACION_LIMPIA_FORMULARIO.md) §10 y §11.**
+
 15/11/2026, America/Santiago. Procedimiento para actualizar `/srv/ddn-formulario-produccion` a un commit nuevo de `main`. **Este documento no se ha ejecutado en producción** y no autoriza por sí mismo la ventana: la ejecución requiere la autorización del operador y una ventana coordinada con SIGER.
 
 Principios: misma instalación y dominio; se conservan identidades, firmas y confianza histórica, certificados, credenciales, MySQL y su volumen, documentos en custodia, PISEE, configuración privada y la **contraseña temporal entregada a Gobierno Digital**. No se regeneran claves, no se baja Flyway, no se borran volúmenes ni respaldos, no se reactiva el timer de respaldo y no se abre nada que hoy esté cerrado.
