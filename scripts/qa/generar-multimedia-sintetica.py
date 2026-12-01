@@ -41,7 +41,7 @@ with zipfile.ZipFile(out/'oficina.odt') as src,zipfile.ZipFile(out/'externo.odt'
   if entry.filename=='content.xml':data=b'<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body xlink:href="https://example.invalid/a"/></office:document-content>'
   dst.writestr(entry,data)
 
-office(out/'formula.xlsx','xlsx',{'xl/worksheets/sheet1.xml':'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c><f>1+1</f></c></row></sheetData></worksheet>'})
+office(out/'formula.xlsx','xlsx',{'xl/worksheets/sheet1.xml':'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c><f>WEBSERVICE(&quot;https://example.invalid/&quot;)</f></c></row></sheetData></worksheet>'})
 with zipfile.ZipFile(out/'oficina.odt') as src,zipfile.ZipFile(out/'objeto.odt','w') as dst:
  for entry in src.infolist():
   data=src.read(entry)

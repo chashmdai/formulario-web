@@ -1,0 +1,82 @@
+{
+ "chromium-pagina.pdf": {
+  "aplicacion": "Skia/PDF (Chromium)",
+  "version": "m158 (Chromium 158.0.8127.88)",
+  "fuente_de_la_version": "/Producer del PDF",
+  "sha256": "aaeba3cf39a5729fa6e85286a48a4456bc4c6406fa3293fd9aef1dfe7a57e2c8",
+  "esperado": "ADMITIDO",
+  "ejercita": "Página sintética impresa con chromium --headless --print-to-pdf; vínculo URI en una anotación."
+ },
+ "ghostscript-pagina.pdf": {
+  "aplicacion": "GPL Ghostscript",
+  "version": "10.08.0",
+  "fuente_de_la_version": "/Producer del PDF",
+  "sha256": "e5d67a988ff75161b7ce4efbb68c448e2aad1100b9409633ac47ff00ded39f7b",
+  "esperado": "ADMITIDO",
+  "ejercita": "PostScript sintético convertido con gs -sDEVICE=pdfwrite."
+ },
+ "libreoffice-planilla.xlsx": {
+  "aplicacion": "LibreOffice",
+  "version": "24.2.7.2",
+  "fuente_de_la_version": "docProps/app.xml",
+  "sha256": "8d902de6875df3de220cd3c63b5b26b48ebb2807d7e702498abf84d333c42eb5",
+  "esperado": "ADMITIDO",
+  "ejercita": "Planilla sintética: IF con literal \"CALL (alto)\", TEXTJOIN con \"|\" entre comillas y SUM (cambio 4 y P1); vínculo https (cambio 3)."
+ },
+ "libreoffice-texto.docx": {
+  "aplicacion": "LibreOffice",
+  "version": "24.2.7.2",
+  "fuente_de_la_version": "docProps/app.xml",
+  "sha256": "d772cd58b1246e45f6c92313677a9ea0a4688051e59fdf96a6a58cc8f7ef4449",
+  "esperado": "ADMITIDO",
+  "ejercita": "Generado en un contenedor volátil desde un texto sintético. Palabras de L73 en el texto (cambio 1) y vínculos https y mailto (cambio 3)."
+ },
+ "libreoffice-texto.odt": {
+  "aplicacion": "LibreOffice",
+  "version": "24.2.7.2",
+  "fuente_de_la_version": "meta.xml",
+  "sha256": "7e6ec78fd6513778a15f2aa67cba0328db1710b299542524eba18535b3c60c7a",
+  "esperado": "ADMITIDO",
+  "ejercita": "Mismo texto en ODT: text:a https y mailto (cambio 3), sin Basic/ (cambio 6)."
+ },
+ "libreoffice-texto.pdf": {
+  "aplicacion": "LibreOffice",
+  "version": "24.2",
+  "fuente_de_la_version": "/Producer del PDF",
+  "sha256": "702f6ee8d4b815cb6c5ebe42025dcbbc8ce8137de53b2f46848f36ff496a53fe",
+  "esperado": "ADMITIDO",
+  "ejercita": "PDF exportado por LibreOffice con /OpenAction [1 0 R /XYZ null null 0], un destino (cambio 2); causa de los rechazos de PDF de HV-02."
+ },
+ "office-excel.xlsx": {
+  "aplicacion": "Microsoft Excel",
+  "version": "16.0300",
+  "fuente_de_la_version": "docProps/app.xml",
+  "sha256": "3ec62dda7367512a9a9e1f793bfe76e49ba4dd4e19229b5eec861e9d1f208c83",
+  "esperado": "ADMITIDO",
+  "ejercita": "Entregado por el responsable (revisado por Claude Padre). Fórmulas comunes (SUM, AVERAGE, IF con literales, VLOOKUP, TODAY y referencia entre hojas; cambio 4 y P1); Print_Area como definedName; dos printerSettings referenciados por relaciones printerSettings (cambio 5); vínculo https (cambio 3); \"hidden\" y \"DDE(\" en las cadenas compartidas (cambio 1)."
+ },
+ "office-powerpoint.pptx": {
+  "aplicacion": "Microsoft Office PowerPoint",
+  "version": "16.0000",
+  "fuente_de_la_version": "docProps/app.xml",
+  "sha256": "29c791a90a0ba5686ab6fc2047dbc9e9aefaab28f3df4c602dbef4c515b20067",
+  "esperado": "ADMITIDO",
+  "ejercita": "Entregado por el responsable (revisado por Claude Padre). Vínculo https (cambio 3) y palabras en el texto (cambio 1)."
+ },
+ "office-word.docx": {
+  "aplicacion": "Microsoft Office Word",
+  "version": "16.0000",
+  "fuente_de_la_version": "docProps/app.xml",
+  "sha256": "5434c85df74769c866c3f24efec09fdd1068cc0703775398fd7ea788383450a8",
+  "esperado": "ADMITIDO",
+  "ejercita": "Entregado por el responsable (revisado por Claude Padre). Palabras en el texto visible (cambio 1: Transcript:, javascript, script:); vínculos https y mailto como relaciones externas hyperlink (cambio 3); campos TOC y PAGEREF \\h, que deben seguir pasando (P3)."
+ },
+ "office-word.pdf": {
+  "aplicacion": "Microsoft® Word 2016",
+  "version": "2016",
+  "fuente_de_la_version": "/Producer y /Creator del PDF",
+  "sha256": "cbf7aa5eed1d95ea9317f431ce2941e1089368290a877ee299b16d8d7369e2e6",
+  "esperado": "ADMITIDO",
+  "ejercita": "Entregado por el responsable (revisado por Claude Padre). Regresión del cambio 2: sin /OpenAction y con /S /Link del árbol de estructura (seis), que debe seguir admitido porque la clasificación de OpenAction revisa solo el objeto al que apunta OpenAction."
+ }
+}

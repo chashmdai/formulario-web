@@ -1,4 +1,7 @@
 /* Antecedentes complementarios: reutiliza la página, el papel y los campos del formulario; solo agrega su detalle. */
+/* HV-01: columna flexible de al menos la altura de la pantalla; el contenido crece y el pie queda al fondo sin fijarse. */
+#root:has(>.shell.antecedentes){display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
+#root>.shell.antecedentes{flex:1 0 auto}
 .antecedentes-main{max-width:860px;margin:0 auto 48px}
 .antecedentes-main .paper{margin-bottom:24px}
 .antecedentes-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px;margin:16px 0}
