@@ -100,6 +100,8 @@ Detiene los escritores de la instalación nueva y solo continúa si **demuestra*
 | Recuperación | `formulario.py restaurar --archivo <f.gpg> --clave K --raiz <raíz NUEVA> --imagen-app <imagen>` + `arrancar` (con el origen dañado detenido) |
 | Actualización | **sección 10** (desde un paquete `DDN_RELEASE_V2`: `formulario.py actualizar --raiz /srv/formulario --clave K --respaldos <externo>`; renueva app e inspector y revierte a las imágenes anteriores si falla) |
 | Respaldo automático | **sección 11** (`formulario.py respaldar --raiz /srv/formulario --automatico --mantenimiento --clave K`, por un timer que solo se activa con autorización) |
+| Antecedentes complementarios | **sección 12** (encender y apagar, solo con un cambio autorizado de `config/application.properties`) |
+| Contraseña temporal y configuración | **sección 13** (`formulario.py cambio-autorizado abrir|cerrar`; lista cerrada, traza en `instalacion.json`) |
 
 El respaldo de la instalación nueva usa el mismo formato y la misma restauración que la migración: la recuperación queda ensayada cada vez que se migra o se prueba un respaldo.
 
@@ -141,12 +143,25 @@ Cada punto se comprueba en DDN-UBUNTU **antes** de `transicion` y se registra (h
 Vigente desde SIGER 0.9.1 (gate A08a). Se ejecuta como root en DDN-UBUNTU, **después** del paso U de SIGER (D73), en
 una ventana autorizada y con todo lo nuevo apagado. No cambia identidad, firmas, confianza ACK, certificados,
 credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágenes de **app** e **inspector**, `infra/`,
-`bin/` y el esquema (Flyway solo avanza). Qué trae esta versión: 10.0 (la sección 0 de
+`bin/` y el esquema (Flyway solo avanza). Qué trae esta versión: 10.0 (y 10.0a, la anterior; la sección 0 de
 [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
 desactualizada para `/srv/formulario`).
 
-**10.0 Qué trae siger-v0.9.1 desde 6f886eb.** Producción corre `6f886eb` en `/srv/formulario` desde el 15-16/11/2026
-(Flyway V13). El paquete de la etiqueta `siger-v0.9.1` lleva lo siguiente; todo lo nuevo queda **apagado**:
+**10.0 Qué trae siger-v0.9.2 desde 4f94f4a.** Producción corre `4f94f4a` (`siger-v0.9.1`) en `/srv/formulario`,
+Flyway V14, desde F-0.9.1 (01/12/2026). El paquete de la etiqueta `siger-v0.9.2` (SIGER 0.9.2, gate BF1) lleva lo
+siguiente; la aplicación (backend y front), Flyway, los contratos y el Compose no cambian, y lo nuevo sigue **apagado**:
+
+| Área | Cambio | Efecto operativo |
+|---|---|---|
+| Esquema | Ninguna migración: Flyway sigue en **V14** (`flywayMaxima` 14). | `actualizar` ejecuta `migrar`, que no aplica nada. La reversión vuelve a `4f94f4a` sobre la misma V14. |
+| Aplicación | Sin cambios de código desde `4f94f4a`; la imagen de **app** se reconstruye desde el commit de la etiqueta. | Ninguno visible. Antecedentes y aviso de cierre siguen apagados. |
+| Inspector documental (HF-01; **imagen nueva**) | El tipo de la parte principal de DOCX, XLSX y PPTX es el **tipo efectivo OPC**: su `Override` y, si no hay, el `Default` de la extensión `xml`, comparados sin distinguir mayúsculas y exactamente con el tipo esperado. Un `Override` duplicado de la parte o un `Default` duplicado de la extensión se rechazan; `macroEnabled` sigue rechazado. | Un archivo de oficina que declaraba ese tipo solo por `Default` (antes `CONTENIDO_NO_ADMITIDO`) ahora se admite. `actualizar` renueva el inspector antes que la app y 10.6 comprueba su SHA-256. |
+| Herramienta (HF-02) | `formulario.py cambio-autorizado abrir|cerrar` (sección 13): lista cerrada de tres archivos, traza solo agregada en `instalacion.json` (`cambiosAutorizados`); `verificar` acepta para ellos solo la huella del último cambio cerrado y falla con un cambio abierto; `actualizar` y `restaurar` no empiezan con un cambio abierto; los respaldos llevan la traza. `registro/origen-manifiesto.json` no se reescribe. | Sin efecto hasta el primer cambio: hoy `instalacion.json` no tiene `cambiosAutorizados` y `verificar` compara con el manifiesto de origen, como antes (sus dos huellas de la contraseña temporal se conciliaron a mano el 01/12). Desde esta versión, la contraseña temporal y la configuración se cambian solo con la sección 13. |
+| Procedimientos | 10.4 nombra las cinco redes del ensayo y comprueba que no quede ninguna (HF-03); 10.7 se comprueba en una sesión nueva del navegador (HF-04); secciones 12 (antecedentes) y 13 (cambios autorizados). | Solo documentación operativa. |
+
+**10.0a Qué trajo siger-v0.9.1 desde 6f886eb** (aplicado en producción con F-0.9.1, 01/12/2026). Producción corría
+`6f886eb` en `/srv/formulario` desde el 15-16/11/2026 (Flyway V13). El paquete de la etiqueta `siger-v0.9.1` llevó lo
+siguiente; todo lo nuevo quedó **apagado**:
 
 | Área | Cambio | Efecto operativo |
 |---|---|---|
@@ -197,14 +212,26 @@ python3 "$F" verificar --raiz /srv/formulario-ensayo --validacion
 ```
 `restaurar` importa la base y aplica las migraciones nuevas con la imagen candidata (por ejemplo V13 -> V14); `verificar
 --validacion` debe terminar con `"ok": true` (sin nodo PISEE, recepción e integración cerradas). Se puede usar también
-el último respaldo automático verificado (sección 11). Después se borran **solo** los recursos del ensayo:
+el último respaldo automático verificado (sección 11). Después se borran **solo** los recursos del ensayo: sus
+contenedores, su volumen y sus **cinco redes** (`datos`, `inspeccion`, `salida`, `pisee_privada` y `pisee_salida` de
+`infra/compose.yml`, con el prefijo `formulario-ensayo_`):
 ```bash
 python3 "$F" detener --raiz /srv/formulario-ensayo
 docker compose -p formulario-ensayo down
 docker volume rm formulario-ensayo_mysql-data
+docker network rm formulario-ensayo_datos formulario-ensayo_inspeccion formulario-ensayo_salida \
+  formulario-ensayo_pisee_privada formulario-ensayo_pisee_salida
 rm -rf /srv/formulario-ensayo /srv/.formulario-ensayo.bloqueo
 ```
-Nunca `down -v` ni un nombre de proyecto distinto de `formulario-ensayo`.
+`docker network rm` informa `No such network` por cada red que `down` ya borró: es esperado. Al terminar, las cuatro
+consultas siguientes deben quedar **vacías**:
+```bash
+docker ps -aq --filter label=com.docker.compose.project=formulario-ensayo
+docker volume ls -q --filter label=com.docker.compose.project=formulario-ensayo
+docker network ls -q --filter label=com.docker.compose.project=formulario-ensayo
+docker network ls --format '{{.Name}}' --filter name=formulario-ensayo_
+```
+Nunca `down -v`, `docker network prune` ni un nombre de proyecto distinto de `formulario-ensayo`.
 
 **10.5 Actualizar** (ventana; interrumpe el servicio durante el respaldo previo y la recreación):
 ```bash
@@ -230,7 +257,10 @@ docker exec "$(docker ps -q --filter label=com.docker.compose.project=formulario
 Flyway en la versión del paquete (`flywayMaxima`).
 
 **10.7 Aceptación.** Dominio público y contraseña temporal operativos, un recorrido sin enviar, SIGER informado y su
-PULL sin errores; las funciones nuevas siguen apagadas (ver 10.0).
+PULL sin errores; las funciones nuevas siguen apagadas (ver 10.0). El dominio público y la contraseña temporal se
+comprueban en una **sesión nueva del navegador** (ventana privada nueva, o cerrando antes todas las ventanas del sitio):
+una sesión abierta antes de la actualización conserva una sesión y un token CSRF que la aplicación recreada ya no
+reconoce, y responde **403**. Ese 403 en una sesión vieja es esperado y no es una falla de la actualización.
 
 **10.8 Reversión.** Automática: ante cualquier falla después de preservar (también una excepción inesperada),
 `actualizar` restaura `formulario.env`, `infra/` y `bin/` y recrea inspector, app y proxy con las imágenes anteriores
@@ -286,6 +316,114 @@ systemctl enable --now formulario-respaldo.timer
 systemctl list-timers formulario-respaldo.timer
 ```
 Desactivación: `systemctl disable --now formulario-respaldo.timer` (los respaldos existentes se conservan).
+
+## 12. Encender y apagar los antecedentes complementarios
+
+Rige desde `siger-v0.9.2` (la herramienta instalada debe tener `cambio-autorizado`; con `siger-v0.9.1`, primero la
+actualización de la sección 10). Es el paso del Formulario de H-0.9.1 de SIGER (`docs/DESPLIEGUE_VM.md` de SIGER,
+sección 7.3), que lo ejecuta el responsable con autorización expresa.
+
+Precondiciones de H-0.9.1, todas: F-0.9.1 y C-0.9.1 conformes; **ClaveÚnica certificada** por Gobierno Digital
+(`callback-approved` en la configuración); **sin acceso temporal** (sección 13: mientras rige, esa pantalla pierde el
+`#token` del enlace); SIGER con el consumidor del Formulario en modo AUTOMATICO; relojes sincronizados en las dos VM
+(`timedatectl`: `System clock synchronized: yes`). Orden: **primero el Formulario y después SIGER**, tanto al
+encender como al apagar (al apagar, SIGER solo después de reclamar lo que quede en la cola; sección «Apagado de las
+solicitudes de antecedentes» de `docs/DESPLIEGUE_VM.md` de SIGER).
+
+Encender (como root en DDN-UBUNTU; `T=/srv/formulario/bin/formulario.py`):
+```bash
+python3 "$T" cambio-autorizado abrir --raiz /srv/formulario --archivo config/application.properties --motivo "Encender antecedentes (H-0.9.1)"
+sed -i '/^formulario.antecedentes.habilitado=/d' /srv/formulario/config/application.properties
+printf 'formulario.antecedentes.habilitado=true\n' >> /srv/formulario/config/application.properties
+python3 "$T" cambio-autorizado cerrar --raiz /srv/formulario
+docker compose --project-name formulario --env-file /srv/formulario/formulario.env -f /srv/formulario/infra/compose.yml up -d --no-deps --force-recreate --wait --wait-timeout 300 app
+python3 "$T" verificar --raiz /srv/formulario
+```
+`sed -i` y `>>` conservan el propietario y el modo del archivo; `cerrar` lo exige (si no coinciden con el manifiesto,
+el cambio sigue abierto y se corrige con `chown`/`chmod` a los valores del manifiesto antes de repetir `cerrar`). La
+orden de recreación es la de 10.8, solo para `app` y esperando su salud. Resultado esperado: `"ok": true` con los
+seis servicios sanos.
+
+**Si `app` no queda sana** (la aplicación se niega a arrancar si falta ClaveÚnica aprobada, la recepción o el almacén
+multimedia: `docker logs` de `app` dice «Antecedentes complementarios exigen ClaveÚnica aprobada, recepción del
+formulario y almacén multimedia»), se revierte con **el mismo ciclo** y el valor `false`:
+```bash
+python3 "$T" cambio-autorizado abrir --raiz /srv/formulario --archivo config/application.properties --motivo "Revertir encendido de antecedentes"
+sed -i '/^formulario.antecedentes.habilitado=/d' /srv/formulario/config/application.properties
+printf 'formulario.antecedentes.habilitado=false\n' >> /srv/formulario/config/application.properties
+python3 "$T" cambio-autorizado cerrar --raiz /srv/formulario
+docker compose --project-name formulario --env-file /srv/formulario/formulario.env -f /srv/formulario/infra/compose.yml up -d --no-deps --force-recreate --wait --wait-timeout 300 app
+python3 "$T" verificar --raiz /srv/formulario
+```
+**Apagar** es ese mismo ciclo con `false` (motivo «Apagar antecedentes»): el Formulario deja de admitir aportes
+nuevos; después SIGER reclama lo que quede en la cola y recién entonces se apaga en SIGER. Acreditado en LAB (SIGER 0.9.2, BF1): con ClaveÚnica sin aprobar, `app` se niega a arrancar y el
+ciclo con `false` la deja sana con `verificar` conforme.
+
+## 13. Cambios autorizados (contraseña temporal y configuración)
+
+`verificar` compara el material preservado con `registro/origen-manifiesto.json` (huella, propietario y modo); fuera
+de `MUTABLES`, un archivo distinto es una falla y hace revertir a `actualizar`. Ese manifiesto es la evidencia de la
+restauración y **no se reescribe**. Los únicos archivos preservados que el responsable cambia en operación son la
+**lista cerrada** de `formulario.py`:
+
+| Archivo | Para qué |
+|---|---|
+| `keys/acceso-temporal-password.hash` | Huella de la contraseña temporal (`pbkdf2-v5_8:`) |
+| `secrets/acceso-temporal-password` | Contraseña temporal (la que se entrega a Gobierno Digital) |
+| `config/application.properties` | Configuración privada de la aplicación (antecedentes, retiro del acceso temporal) |
+
+Cualquier otra ruta se rechaza (material preservado fuera de la lista, `MUTABLES`, `database.sql`, enlaces o rutas
+fuera de la raíz). El cambio tiene dos pasos, ambos como root y con el bloqueo `/srv/.formulario.bloqueo` (no corre a la
+vez que `respaldar`, `actualizar` ni `restaurar`):
+
+- `cambio-autorizado abrir --raiz R --archivo <ruta> [--archivo …] --motivo "<1 a 200 caracteres, una línea>"`: exige
+  que no haya otro cambio abierto y que cada archivo esté en su **estado autorizado** (la huella del último cambio
+  cerrado o, si no hay, la del manifiesto de origen, más el propietario y el modo del manifiesto). Una deriva previa
+  (un archivo cambiado sin abrir) se rechaza y **no se legitima**: hay que volverlo a su estado autorizado. Registra
+  fecha UTC, motivo, operador (`SUDO_USER` o uid) y la huella anterior de cada archivo.
+- `cambio-autorizado cerrar --raiz R`: exige el propietario y el modo del manifiesto y registra la huella nueva de cada
+  archivo; si ninguna cambió, el cambio queda **cancelado**.
+
+La traza (`cambiosAutorizados` de `instalacion.json`) solo se agrega, con escritura atómica que conserva el propietario
+y el modo del archivo, y lleva rutas, huellas, uid, modo, fechas, motivo y operador: nunca contenido ni secretos, ni en
+la traza ni en la salida. Mientras un cambio está abierto, `verificar` falla y `actualizar` y `restaurar` no empiezan;
+un respaldo tomado con un cambio abierto no se restaura. Los respaldos llevan la traza y `restaurar` la conserva.
+**Límite:** el mecanismo da trazabilidad y detecta derivas; **no protege contra root**, que puede editar la traza o el
+manifiesto. `formulario.py` no genera ni rota la contraseña.
+
+**Rotación de la contraseña temporal** (`T=/srv/formulario/bin/formulario.py`; la aplicación lee la huella en cada
+ingreso, sin reiniciar):
+```bash
+python3 "$T" cambio-autorizado abrir --raiz /srv/formulario --archivo keys/acceso-temporal-password.hash --archivo secrets/acceso-temporal-password --motivo "Rotación de la contraseña temporal"
+python3 - <<'PY'
+import hashlib, secrets
+clave, sal = secrets.token_urlsafe(32), secrets.token_bytes(16)
+huella = 'pbkdf2-v5_8:' + (sal + hashlib.pbkdf2_hmac('sha256', clave.encode(), sal, 310000, 32)).hex()
+open('/srv/formulario/secrets/acceso-temporal-password', 'w').write(clave)  # sobrescribe: conserva propietario y modo
+open('/srv/formulario/keys/acceso-temporal-password.hash', 'w').write(huella)
+PY
+python3 "$T" cambio-autorizado cerrar --raiz /srv/formulario
+python3 "$T" verificar --raiz /srv/formulario
+```
+La contraseña nueva se lee de `secrets/acceso-temporal-password` (como root) para entregarla por el canal acordado; no
+se copia a otro archivo ni a la consola compartida. Se comprueba en una sesión nueva del navegador (10.7).
+
+**Retiro del acceso temporal.** El acceso temporal depende solo de `formulario.acceso-temporal.habilitado` en
+`config/application.properties` (la salud `/acceso-temporal/salud` responde igual con o sin él, por lo que
+`FORM_HEALTH_PATH` no cambia). Se retira con el ciclo de la sección 12 aplicado a esa propiedad, con autorización
+expresa del responsable (abre el sitio sin contraseña):
+```bash
+python3 "$T" cambio-autorizado abrir --raiz /srv/formulario --archivo config/application.properties --motivo "Retiro del acceso temporal"
+sed -i '/^formulario.acceso-temporal.habilitado=/d' /srv/formulario/config/application.properties
+printf 'formulario.acceso-temporal.habilitado=false\n' >> /srv/formulario/config/application.properties
+python3 "$T" cambio-autorizado cerrar --raiz /srv/formulario
+docker compose --project-name formulario --env-file /srv/formulario/formulario.env -f /srv/formulario/infra/compose.yml up -d --no-deps --force-recreate --wait --wait-timeout 300 app
+python3 "$T" verificar --raiz /srv/formulario
+```
+`keys/acceso-temporal-password.hash`, `secrets/acceso-temporal-password`, `keys/acceso-temporal-apertura.json` y
+`acceso-temporal/` quedan sin cambios. Si el acceso no se retira, al vencer (`formulario.acceso-temporal.expira`) el
+sitio queda no disponible salvo que la apertura esté autorizada en `keys/acceso-temporal-apertura.json`, que está fuera
+de la lista y no se cambia con este mecanismo.
 
 ## Anexo: validación en LAB (15/11/2026)
 

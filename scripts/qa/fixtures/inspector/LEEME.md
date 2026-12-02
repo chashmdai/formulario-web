@@ -13,7 +13,16 @@ ejercita. Nunca se agregan documentos reales; un archivo nuevo exige actualizar 
 - `ghostscript-pagina.pdf`: `gs -sDEVICE=pdfwrite` de un PostScript sintético.
 
 Los casos que cubren cada regla, positivos (`ok-*`) y negativos (`no-*`), los genera
-`scripts/qa/generar-corpus-inspector.py` y no se versionan.
+`scripts/qa/generar-corpus-inspector.py` y no se versionan. Desde SIGER 0.9.2 (BF1, HF-01) incluyen el tipo efectivo
+OPC de la parte principal: `ok-xlsx-default` y `ok-xlsx-default-mayusculas` (tipo declarado solo por `Default`) y los
+negativos `no-xlsx-default-macroenabled`, `no-xlsx-override-macroenabled`, `no-xlsx-sin-tipo`,
+`no-xlsx-default-generico`, `no-xlsx-override-generico` (un `Override` genérico prevalece sobre un `Default` correcto),
+`no-xlsx-default-duplicado` y `no-xlsx-override-duplicado`.
+
+**Limitación registrada (BF1):** el falso positivo HF-01 apareció en F-0.9.1 con un XLSX real que declaraba el tipo
+solo por `Default`. Ese archivo no se versiona (es un documento real) ni se reprodujo con una herramienta de oficina
+disponible en el LAB: el positivo de esa forma sale **solo del generador** (`ok-xlsx-default`). Si se obtiene un archivo
+sintético de una herramienta real con esa forma, se agrega aquí con su entrada en `manifiesto.json`.
 
 ## Cómo se prueba (Linux con Docker y BuildKit; contenedores volátiles)
 

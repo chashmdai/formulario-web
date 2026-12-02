@@ -55,9 +55,13 @@ def inspect(job,ext):
    roots={'docx':'{http://schemas.openxmlformats.org/wordprocessingml/2006/main}document','xlsx':'{http://schemas.openxmlformats.org/spreadsheetml/2006/main}workbook','pptx':'{http://schemas.openxmlformats.org/presentationml/2006/main}presentation','odt':'{urn:oasis:names:tc:opendocument:xmlns:office:1.0}document-content'}
    if main.tag!=roots[ext]:raise Invalid()
    if ext!='odt':
-    ctypes=ET.fromstring(archive.read('[Content_Types].xml'))
+    ctypes=ET.fromstring(archive.read('[Content_Types].xml'));CT='{http://schemas.openxmlformats.org/package/2006/content-types}'
     expected={'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml','xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml','pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'}[ext]
-    if ctypes.tag!='{http://schemas.openxmlformats.org/package/2006/content-types}Types' or not any(n.attrib.get('PartName')=='/'+required and n.attrib.get('ContentType')==expected for n in ctypes):raise Invalid()
+    # Tipo efectivo OPC de la parte principal: su Override y, si no hay, el Default de su extensión (sin distinguir mayúsculas).
+    overrides=[n.attrib.get('ContentType','') for n in ctypes if n.tag==CT+'Override' and n.attrib.get('PartName','').lower()=='/'+required.lower()]
+    defaults=[n.attrib.get('ContentType','') for n in ctypes if n.tag==CT+'Default' and n.attrib.get('Extension','').lower()=='xml']
+    if ctypes.tag!=CT+'Types' or len(overrides)>1 or len(defaults)>1:raise Invalid()
+    if (overrides or defaults or [''])[0].lower()!=expected:raise Invalid()
     if '_rels/.rels' not in names or archive.getinfo('_rels/.rels').file_size>8*1024*1024:raise Invalid()
     rels=ET.fromstring(archive.read('_rels/.rels'))
     if not any(n.attrib.get('Type','').endswith('/officeDocument') and n.attrib.get('Target','').lstrip('/')==required for n in rels):raise Invalid()

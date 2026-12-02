@@ -20,6 +20,10 @@ ante cualquier fallo, reversión a las imágenes anteriores por ID (cargadas des
 Respaldo automático (`respaldar --automatico`): directorio hermano de la raíz, control de espacio antes de detener nada,
 verificación antes de la retención de tres. `respaldar --raiz`, `actualizar` y `restaurar` toman un bloqueo exclusivo
 sobre R.parent/.<nombre>.bloqueo: la segunda operación sobre la misma raíz se cancela.
+Cambios autorizados (`cambio-autorizado abrir|cerrar`, SIGER 0.9.2 BF1): lista cerrada de material preservado que el
+responsable puede cambiar (contraseña temporal y configuración), con traza solo agregada en instalacion.json
+(`cambiosAutorizados`); registro/origen-manifiesto.json no se reescribe. Da trazabilidad y detecta derivas; no protege
+contra root. La herramienta no rota la contraseña.
 
 Invariantes: nunca dos nodos PISEE activos con la misma identidad; nunca se borra la instalación
 anterior (sus contenedores solo se detienen y su unidad systemd solo se deshabilita); nunca se
@@ -108,6 +112,8 @@ MONTAJES = {
 }
 # Cambian legítimamente durante la operación: no se exige igualdad tras restaurar/arrancar.
 MUTABLES = ('store/', 'acceso-temporal/', 'pisee/state/', 'pisee/config.json', 'registro/', 'clamav/')
+# Material preservado que solo cambia con `cambio-autorizado abrir|cerrar` (lista cerrada; BF1 de SIGER 0.9.2).
+AUTORIZABLES = ('keys/acceso-temporal-password.hash', 'secrets/acceso-temporal-password', 'config/application.properties')
 # Validación (variables > properties): recepción, PISEE y retiradas cerradas. La integración NO se cierra por
 # propiedad: con PULL persistido abierto (operation_control.pull_enabled=1) la aplicación no arrancaría
 # («Controles persistidos incompatibles…») y los controles CAS del origen no se tocan. En su lugar
@@ -940,6 +946,10 @@ def restaurar(a):
         raise Rechazo(f'{tmp} existe: restauración previa interrumpida, revisar a mano')
     tmp.mkdir(mode=0o700)
     manifiesto = leer_respaldo(archivo, passfile, tmp)
+    if manifiesto.get('cambioAutorizadoAbierto'):
+        shutil.rmtree(tmp)
+        raise Rechazo('El respaldo se tomó con un cambio autorizado abierto: restauración cancelada sin cambios '
+                      '(usar un respaldo tomado con el cambio cerrado)')
     payload = tmp / 'payload'
     for rel, m in sorted(manifiesto['directorios'].items(), key=lambda x: -len(x[0])):
         p = payload / rel
@@ -968,6 +978,8 @@ def restaurar(a):
             'origen': manifiesto.get('origen'), 'proyectoOrigen': manifiesto.get('proyectoOrigen')},
             'overlays': [str(Path(o).absolute()) for o in a.overlay], 'piseeIdentidad': manifiesto.get('piseeIdentidad'),
             'paqueteCommit': commit_paquete()}
+    if manifiesto.get('cambiosAutorizados'):
+        inst['cambiosAutorizados'] = manifiesto['cambiosAutorizados']
     escribir(raiz / 'instalacion.json', json.dumps(inst, indent=2, sort_keys=True) + '\n', 0o600)
     n = Instalacion(raiz)
     n.compose('up', '-d', '--wait', '--wait-timeout', '300', 'mysql')
@@ -1057,13 +1069,18 @@ def verificar(a):
     n = Instalacion(a.raiz)
     manifiesto = json.loads((n.raiz / 'registro/origen-manifiesto.json').read_text())
     problemas = []
+    abierto = cambio_abierto(n.datos)
+    if abierto:
+        problemas.append(f'Cambio autorizado {abierto["id"]} abierto (cerrarlo con cambio-autorizado cerrar)')
     for rel, m in manifiesto['archivos'].items():
         if rel == 'database.sql' or rel.startswith(MUTABLES):
             continue
         p = n.raiz / rel
+        # Las rutas autorizables valen con la huella de su último cambio cerrado; propietario y modo, los del manifiesto.
+        esperada = huella_autorizada(n.datos, rel, m) if rel in AUTORIZABLES else m['sha256']
         if not p.is_file():
             problemas.append('Falta ' + rel)
-        elif sha256(p) != m['sha256'] or p.stat().st_uid != m['uid'] or stat.S_IMODE(p.stat().st_mode) != m['mode']:
+        elif sha256(p) != esperada or p.stat().st_uid != m['uid'] or stat.S_IMODE(p.stat().st_mode) != m['mode']:
             problemas.append('Distinto ' + rel)
     for rel, m in manifiesto['archivos'].items():
         if rel.startswith('store/') and not (n.raiz / rel).is_file():
@@ -1341,7 +1358,10 @@ def respaldar_nueva(raiz, salida, passfile, mantenimiento=True):
                     'saludPath': n.env.get('FORM_HEALTH_PATH', '/acceso-temporal/salud'), 'imagenes': {s: n.env[k] for s, k in [('app', 'FORM_IMAGE'), ('proxy', 'PROXY_IMAGE'),
                                  ('pisee', 'PISEE_IMAGE'), ('mysql', 'MYSQL_IMAGE'), ('antivirus', 'ANTIVIRUS_IMAGE'),
                                  ('inspector', 'INSPECTOR_IMAGE')]},
-                    'baseDatos': base_datos(mysql), 'piseeIdentidad': n.env['PISEE_IDENTIDAD']}
+                    'baseDatos': base_datos(mysql), 'piseeIdentidad': n.env['PISEE_IDENTIDAD'],
+                    # Traza de cambios autorizados (sin contenido): restaurar la conserva y rechaza un cambio abierto.
+                    'cambiosAutorizados': n.datos.get('cambiosAutorizados', []),
+                    'cambioAutorizadoAbierto': cambio_abierto(n.datos) is not None}
             manifiesto = escribir_respaldo(salida, passfile, archivos, directorios, {'database.sql': dump}, meta)
     except BaseException as error:
         try:
@@ -1578,6 +1598,9 @@ def revertir_actualizacion(raiz, env, infra, binario, previas):
 def actualizar(a):
     requiere_root()
     n = Instalacion(a.raiz)
+    abierto = cambio_abierto(n.datos)
+    if abierto:
+        raise Rechazo(f'Cambio autorizado {abierto["id"]} abierto: actualizar cancelada sin cambios (cerrarlo antes)')
     passfile = clave(a.clave)
     nuevas = imagenes_actualizacion(a)  # antes de cambiar nada: paquete con inspector e imágenes cargadas
     destino = Path(a.respaldos).absolute()
@@ -1621,6 +1644,116 @@ def actualizar(a):
         # Flyway solo avanza: las migraciones son aditivas y las imágenes anteriores siguen siendo compatibles.
         raise Rechazo('Actualización revertida a las imágenes anteriores: '
                       + json.dumps(informe, default=str, ensure_ascii=False)) from error
+
+
+# ----------------------------------------------------------------------------- cambios autorizados
+def cambio_abierto(datos):
+    """Último `abrir` de la traza sin su `cerrar`, o None."""
+    abiertos = {}
+    for e in datos.get('cambiosAutorizados', []):
+        if e.get('evento') == 'abrir':
+            abiertos[e['id']] = e
+        elif e.get('evento') == 'cerrar':
+            abiertos.pop(e['id'], None)
+    return next(reversed(abiertos.values()), None)
+
+
+def huella_autorizada(datos, rel, m):
+    """Huella vigente de una ruta autorizable: la nueva de su último cambio cerrado o, si no hay, la del manifiesto."""
+    huella = m['sha256']
+    for e in datos.get('cambiosAutorizados', []):
+        if e.get('evento') == 'cerrar':
+            for archivo in e['archivos']:
+                if archivo['ruta'] == rel:
+                    huella = archivo['nueva']
+    return huella
+
+
+def archivo_autorizable(n, rel, manifiesto):
+    """Ruta de la lista cerrada, en el manifiesto de origen, archivo regular sin enlaces dentro de la raíz."""
+    if rel not in AUTORIZABLES:
+        raise Rechazo(f'{rel}: fuera de la lista cerrada de cambios autorizados ({", ".join(AUTORIZABLES)})')
+    if rel not in manifiesto['archivos']:
+        raise Rechazo(f'{rel}: no figura en el manifiesto de origen')
+    p = privado(n.raiz / rel)
+    if not p.is_file():
+        raise Rechazo(f'{rel}: no es un archivo regular')
+    return p, manifiesto['archivos'][rel]
+
+
+def agregar_traza(n, evento):
+    """Agrega un evento a `cambiosAutorizados` de instalacion.json (nunca modifica los anteriores) con escritura
+    atómica que conserva el propietario y el modo del archivo."""
+    ruta = n.raiz / 'instalacion.json'
+    actual = json.loads(ruta.read_text())
+    previos = actual.get('cambiosAutorizados', [])
+    if previos != n.datos.get('cambiosAutorizados', []):
+        raise Rechazo('instalacion.json cambió durante la operación: cancelada sin cambios')
+    actual['cambiosAutorizados'] = previos + [evento]
+    st = ruta.stat()
+    fd, tmp = tempfile.mkstemp(prefix='.instalacion-', dir=n.raiz)
+    try:
+        with os.fdopen(fd, 'w') as out:
+            out.write(json.dumps(actual, indent=2, sort_keys=True) + '\n')
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(tmp, stat.S_IMODE(st.st_mode))
+        if os.geteuid() == 0:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, ruta)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    n.datos = actual
+
+
+def operador():
+    return os.environ.get('SUDO_USER') or f'uid {os.getuid()}'
+
+
+def cambio_autorizado(a):
+    """abrir: cada archivo en su estado autorizado (huella del último cambio cerrado o del manifiesto, más el propietario
+    y el modo del manifiesto); una deriva previa se rechaza y no se legitima. cerrar: mismo propietario y modo; registra la
+    huella nueva (sin cambios = cancelado). Solo huellas, nunca contenido."""
+    requiere_root()
+    n = Instalacion(a.raiz)
+    manifiesto = json.loads((n.raiz / 'registro/origen-manifiesto.json').read_text())
+    abierto = cambio_abierto(n.datos)
+    if a.paso == 'abrir':
+        if abierto:
+            raise Rechazo(f'Ya hay un cambio autorizado abierto ({abierto["id"]}): cerrarlo antes')
+        motivo = a.motivo or ''
+        if not 1 <= len(motivo) <= 200 or any(ord(c) < 32 or ord(c) == 127 for c in motivo):
+            raise Rechazo('Motivo de 1 a 200 caracteres, en una línea y sin caracteres de control')
+        if len(set(a.archivo)) != len(a.archivo):
+            raise Rechazo('Archivo repetido')
+        archivos = []
+        for rel in a.archivo:
+            p, m = archivo_autorizable(n, rel, manifiesto)
+            st = p.stat()
+            if sha256(p) != huella_autorizada(n.datos, rel, m) or st.st_uid != m['uid'] or stat.S_IMODE(st.st_mode) != m['mode']:
+                raise Rechazo(f'{rel}: no está en su estado autorizado (deriva previa): no se abre ni se legitima')
+            archivos.append({'ruta': rel, 'anterior': huella_autorizada(n.datos, rel, m), 'uid': m['uid'], 'modo': m['mode']})
+        evento = {'evento': 'abrir', 'id': 1 + sum(1 for e in n.datos.get('cambiosAutorizados', []) if e.get('evento') == 'abrir'),
+                  'fecha': ahora(), 'motivo': motivo, 'operador': operador(), 'archivos': archivos}
+        agregar_traza(n, evento)
+        return {'cambio': evento['id'], 'estado': 'ABIERTO', 'archivos': [x['ruta'] for x in archivos],
+                'siguiente': 'editar los archivos y ejecutar cambio-autorizado cerrar'}
+    if not abierto:
+        raise Rechazo('No hay un cambio autorizado abierto')
+    archivos = []
+    for x in abierto['archivos']:
+        p, m = archivo_autorizable(n, x['ruta'], manifiesto)
+        st = p.stat()
+        if st.st_uid != m['uid'] or stat.S_IMODE(st.st_mode) != m['mode']:
+            raise Rechazo(f'{x["ruta"]}: propietario o modo distintos de los del manifiesto '
+                          f'(uid {m["uid"]}, modo {m["mode"]:o}); el cambio sigue abierto')
+        archivos.append({'ruta': x['ruta'], 'anterior': x['anterior'], 'nueva': sha256(p), 'uid': m['uid'], 'modo': m['mode']})
+    resultado = 'CERRADO' if any(x['anterior'] != x['nueva'] for x in archivos) else 'CANCELADO'
+    agregar_traza(n, {'evento': 'cerrar', 'id': abierto['id'], 'fecha': ahora(), 'abierto': abierto['fecha'],
+                      'motivo': abierto['motivo'], 'operador': operador(), 'resultado': resultado, 'archivos': archivos})
+    return {'cambio': abierto['id'], 'estado': resultado,
+            'archivos': [{'ruta': x['ruta'], 'cambio': x['anterior'] != x['nueva']} for x in archivos]}
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -1696,13 +1829,22 @@ def main(argv=None):
     s.add_argument('--imagen-inspector', help='Solo para forzar: por defecto, la imagen del manifiesto del paquete')
     s.add_argument('--clave', required=True)
     s.add_argument('--respaldos', required=True)
+    s = sub.add_parser('cambio-autorizado', help='Cambio trazado de la lista cerrada (contraseña temporal, configuración)')
+    s.add_argument('paso', choices=['abrir', 'cerrar'])
+    s.add_argument('--raiz', required=True)
+    s.add_argument('--archivo', action='append', default=[], help='abrir: ' + ', '.join(AUTORIZABLES))
+    s.add_argument('--motivo', help='abrir: 1 a 200 caracteres, una línea')
     a = p.parse_args(argv)
+    if a.accion == 'cambio-autorizado' and a.paso == 'abrir' and (not a.archivo or not a.motivo):
+        p.error('abrir requiere al menos un --archivo y --motivo')
+    if a.accion == 'cambio-autorizado' and a.paso == 'cerrar' and (a.archivo or a.motivo):
+        p.error('cerrar no admite --archivo ni --motivo')
     if a.accion == 'respaldar' and a.automatico and a.legado:
         p.error('--automatico solo se admite con --raiz')
     bloqueo = None
     try:
-        if a.accion in ('restaurar', 'actualizar') or (a.accion == 'respaldar' and a.raiz):
-            # respaldar, actualizar y restaurar nunca corren a la vez sobre la misma raíz.
+        if a.accion in ('restaurar', 'actualizar', 'cambio-autorizado') or (a.accion == 'respaldar' and a.raiz):
+            # respaldar, actualizar, restaurar y cambio-autorizado nunca corren a la vez sobre la misma raíz.
             requiere_root()
             bloqueo = bloquear(a.raiz, a.accion + (' --automatico' if getattr(a, 'automatico', False) else ''))
         if a.accion == 'plan':
@@ -1730,6 +1872,8 @@ def main(argv=None):
             r = transicion(a)
         elif a.accion == 'revertir':
             r = revertir(a)
+        elif a.accion == 'cambio-autorizado':
+            r = cambio_autorizado(a)
         else:
             r = actualizar(a)
     except (Rechazo, OSError, KeyError, ValueError) as error:

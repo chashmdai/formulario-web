@@ -1527,5 +1527,213 @@ class EnvoltoriosLabTest(unittest.TestCase):
         self.assertEqual(list(self.estado.iterdir()), [])
 
 
+# ----------------------------------------------------------------------------- BF1 (SIGER 0.9.2)
+class CambioAutorizadoTest(unittest.TestCase):
+    """cambio-autorizado abrir|cerrar: lista cerrada, estado autorizado, traza solo agregada y efecto en verificar,
+    actualizar y restaurar. El manifiesto de origen no se reescribe."""
+    HASH, CLARA, CONFIG = 'keys/acceso-temporal-password.hash', 'secrets/acceso-temporal-password', 'config/application.properties'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.raiz = Path(self.temp.name) / 'formulario'
+        archivos = {self.HASH: (b'pbkdf2-v5_8:' + b'a' * 96, 0o400), self.CLARA: (b'CLARA-SINTETICA-1', 0o400),
+                    self.CONFIG: (b'formulario.antecedentes.habilitado=false\n', 0o600),
+                    'keys/firma.pem': (b'firma sintetica', 0o400), 'store/objeto': (b'custodia', 0o600)}
+        manifiesto = {'archivos': {'database.sql': {'sha256': '0' * 64, 'uid': 0, 'mode': 0o600}}, 'baseDatos': {'conteos': {}}}
+        for rel, (datos, modo) in archivos.items():
+            p = self.raiz / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(datos)
+            p.chmod(modo)
+            manifiesto['archivos'][rel] = {'sha256': hashlib.sha256(datos).hexdigest(), 'uid': os.getuid(), 'mode': modo}
+        (self.raiz / 'registro').mkdir()
+        self.origen = self.raiz / 'registro/origen-manifiesto.json'
+        self.origen.write_text(json.dumps(manifiesto, sort_keys=True))
+        (self.raiz / 'instalacion.json').write_text(json.dumps({'version': 1, 'paqueteCommit': 'c' * 40}))
+        (self.raiz / 'instalacion.json').chmod(0o640)
+        (self.raiz / 'formulario.env').write_text('COMPOSE_PROJECT_NAME=formulario\n')
+        self.patches = [patch.object(f, 'requiere_root'), patch.object(f.Instalacion, 'sql', return_value='0'),
+                        patch.object(f, 'contenedores', return_value=[]), patch.object(f, 'run', return_value='')]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.temp.cleanup()
+
+    def escribir(self, rel, datos):
+        p = self.raiz / rel
+        modo = stat_mode(p)
+        p.chmod(0o600)
+        p.write_bytes(datos)
+        p.chmod(modo)
+
+    def cli(self, *args):
+        with patch('sys.stderr', new_callable=__import__('io').StringIO) as err, \
+                patch('sys.stdout', new_callable=__import__('io').StringIO) as out:
+            rc = f.main(['cambio-autorizado', *args, '--raiz', str(self.raiz)])
+        self.salida = out.getvalue() + err.getvalue()
+        return rc
+
+    def problemas(self):
+        v = f.verificar(argparse.Namespace(raiz=str(self.raiz)))
+        return [p for p in v['problemas'] if p.startswith(('Distinto', 'Falta', 'Cambio autorizado'))]
+
+    def traza(self):
+        return json.loads((self.raiz / 'instalacion.json').read_text()).get('cambiosAutorizados', [])
+
+    def test_rotacion_sin_abrir_hace_fallar_verificar(self):
+        self.assertEqual(self.problemas(), [])
+        self.escribir(self.HASH, b'pbkdf2-v5_8:' + b'b' * 96)
+        self.escribir(self.CLARA, b'CLARA-SINTETICA-2')
+        self.assertEqual(sorted(self.problemas()), sorted(['Distinto ' + self.CLARA, 'Distinto ' + self.HASH]))
+
+    def test_abrir_cambiar_y_cerrar_deja_verificar_conforme_y_traza_sin_contenido(self):
+        origen = self.origen.read_bytes()
+        self.assertEqual(self.cli('abrir', '--archivo', self.HASH, '--archivo', self.CLARA, '--motivo', 'Rotación sintética'), 0)
+        self.assertEqual(self.problemas(), ['Cambio autorizado 1 abierto (cerrarlo con cambio-autorizado cerrar)'])
+        self.escribir(self.HASH, b'pbkdf2-v5_8:' + b'b' * 96)
+        self.escribir(self.CLARA, b'CLARA-SINTETICA-2')
+        self.assertEqual(self.cli('cerrar'), 0)
+        self.assertIn('"estado": "CERRADO"', self.salida)
+        self.assertEqual(self.problemas(), [])
+        abrir, cerrar = self.traza()
+        self.assertEqual((abrir['evento'], abrir['id'], cerrar['evento'], cerrar['id'], cerrar['resultado']), ('abrir', 1, 'cerrar', 1, 'CERRADO'))
+        self.assertEqual(cerrar['motivo'], 'Rotación sintética')
+        self.assertTrue(cerrar['operador'])
+        nuevas = {x['ruta']: x for x in cerrar['archivos']}
+        self.assertEqual(nuevas[self.CLARA]['nueva'], hashlib.sha256(b'CLARA-SINTETICA-2').hexdigest())
+        self.assertEqual(nuevas[self.CLARA]['anterior'], hashlib.sha256(b'CLARA-SINTETICA-1').hexdigest())
+        self.assertEqual((nuevas[self.HASH]['uid'], nuevas[self.HASH]['modo']), (os.getuid(), 0o400))
+        texto = (self.raiz / 'instalacion.json').read_text()
+        for secreto in ('CLARA-SINTETICA', 'pbkdf2-v5_8', 'habilitado'):
+            self.assertNotIn(secreto, texto)
+            self.assertNotIn(secreto, self.salida)
+        self.assertEqual(self.origen.read_bytes(), origen)  # manifiesto de origen inmutable
+        self.assertEqual(stat_mode(self.raiz / 'instalacion.json'), 0o640)
+        self.assertEqual(json.loads(texto)['paqueteCommit'], 'c' * 40)
+
+    def test_verificar_solo_acepta_la_ultima_huella_cerrada(self):
+        for valor in (b'v2', b'v3'):
+            self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Ajuste'), 0)
+            self.escribir(self.CONFIG, valor)
+            self.assertEqual(self.cli('cerrar'), 0)
+        self.assertEqual(self.problemas(), [])
+        self.escribir(self.CONFIG, b'v2')  # una huella cerrada anterior ya no vale
+        self.assertEqual(self.problemas(), ['Distinto ' + self.CONFIG])
+        self.escribir(self.CONFIG, b'formulario.antecedentes.habilitado=false\n')  # ni la del manifiesto
+        self.assertEqual(self.problemas(), ['Distinto ' + self.CONFIG])
+        self.assertEqual([e['id'] for e in self.traza()], [1, 1, 2, 2])
+
+    def test_deriva_previa_no_se_abre_ni_se_legitima(self):
+        self.escribir(self.CONFIG, b'cambiado a mano')
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Legitimar'), 1)
+        self.assertIn('deriva previa', self.salida)
+        self.assertEqual(self.traza(), [])
+        self.assertEqual(self.problemas(), ['Distinto ' + self.CONFIG])
+        self.escribir(self.CONFIG, b'formulario.antecedentes.habilitado=false\n')
+        (self.raiz / self.CONFIG).chmod(0o644)  # deriva de modo
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Legitimar'), 1)
+        self.assertEqual(self.traza(), [])
+
+    def test_ruta_fuera_de_la_lista_cerrada_se_rechaza(self):
+        for rel in ['keys/firma.pem', 'store/objeto', 'database.sql', 'registro/origen-manifiesto.json', '../x',
+                    '/etc/passwd', 'config/../keys/firma.pem', './config/application.properties', 'CONFIG/application.properties']:
+            self.assertEqual(self.cli('abrir', '--archivo', rel, '--motivo', 'Prueba'), 1, rel)
+            self.assertIn('fuera de la lista cerrada', self.salida, rel)
+        self.assertEqual(self.traza(), [])
+
+    def test_ruta_de_la_lista_con_enlace_se_rechaza(self):
+        p = self.raiz / self.CONFIG
+        real = self.raiz / 'config/real.properties'
+        p.rename(real)
+        p.symlink_to(real)
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Prueba'), 1)
+        self.assertEqual(self.traza(), [])
+
+    def test_cerrar_exige_el_propietario_y_el_modo_del_manifiesto(self):
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Encender'), 0)
+        self.escribir(self.CONFIG, b'formulario.antecedentes.habilitado=true\n')
+        (self.raiz / self.CONFIG).chmod(0o644)
+        self.assertEqual(self.cli('cerrar'), 1)
+        self.assertIn('el cambio sigue abierto', self.salida)
+        self.assertEqual(len(self.traza()), 1)
+        (self.raiz / self.CONFIG).chmod(0o600)
+        manifiesto = json.loads(self.origen.read_text())  # propietario distinto (simula un chown)
+        manifiesto['archivos'][self.CONFIG]['uid'] = os.getuid() + 1
+        self.origen.write_text(json.dumps(manifiesto))
+        self.assertEqual(self.cli('cerrar'), 1)
+        self.assertEqual(len(self.traza()), 1)
+        manifiesto['archivos'][self.CONFIG]['uid'] = os.getuid()
+        self.origen.write_text(json.dumps(manifiesto))
+        self.assertEqual(self.cli('cerrar'), 0)
+        self.assertEqual(self.problemas(), [])
+
+    def test_sin_cambios_se_registra_cancelado(self):
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Sin efecto'), 0)
+        self.assertEqual(self.cli('cerrar'), 0)
+        self.assertEqual(self.traza()[-1]['resultado'], 'CANCELADO')
+        self.assertEqual(self.problemas(), [])
+
+    def test_un_solo_cambio_abierto_y_argumentos(self):
+        self.assertEqual(self.cli('cerrar'), 1)
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--archivo', self.CONFIG, '--motivo', 'x'), 1)
+        for motivo in ['x' * 201, 'dos\nlíneas', 'tab\tulado']:
+            self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', motivo), 1)
+        self.assertEqual(self.traza(), [])
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'x' * 200), 0)
+        self.assertEqual(self.cli('abrir', '--archivo', self.HASH, '--motivo', 'Otro'), 1)
+        self.assertIn('Ya hay un cambio autorizado abierto', self.salida)
+        self.assertEqual(len(self.traza()), 1)
+        with patch('sys.stderr', new_callable=__import__('io').StringIO):
+            for argv in [['abrir', '--motivo', 'x'], ['abrir', '--archivo', self.CONFIG], ['cerrar', '--motivo', 'x']]:
+                with self.assertRaises(SystemExit):
+                    f.main(['cambio-autorizado', *argv, '--raiz', str(self.raiz)])
+
+    def test_cambio_autorizado_toma_el_bloqueo(self):
+        fd = f.bloquear(self.raiz, 'respaldar --automatico')
+        try:
+            self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Prueba'), 1)
+            self.assertIn('cancelada sin cambios', self.salida)
+            self.assertEqual(self.traza(), [])
+        finally:
+            os.close(fd)
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Prueba'), 0)
+        fd = f.bloquear(self.raiz, 'actualizar')
+        try:
+            self.assertEqual(self.cli('cerrar'), 1)
+            self.assertEqual(len(self.traza()), 1)
+        finally:
+            os.close(fd)
+
+    def test_actualizar_no_empieza_con_un_cambio_abierto(self):
+        self.assertEqual(self.cli('abrir', '--archivo', self.CONFIG, '--motivo', 'Encender'), 0)
+        with patch.object(f, 'imagenes_actualizacion', side_effect=AssertionError('no debía empezar')), \
+                patch.object(f, 'respaldar_nueva', side_effect=AssertionError('no debía respaldar')):
+            with self.assertRaisesRegex(f.Rechazo, 'Cambio autorizado 1 abierto: actualizar cancelada sin cambios'):
+                f.actualizar(argparse.Namespace(raiz=str(self.raiz), clave='k', respaldos=self.temp.name,
+                                                imagen_app=None, imagen_inspector=None))
+
+    def test_restaurar_rechaza_un_respaldo_tomado_con_un_cambio_abierto(self):
+        destino = Path(self.temp.name) / 'restaurada'
+
+        def leer(archivo, passfile, tmp=None):
+            (tmp / 'payload').mkdir()
+            return {'cambioAutorizadoAbierto': True, 'archivos': {}, 'directorios': {}}
+        with patch.object(f, 'leer_respaldo', side_effect=leer), patch.object(f, 'clave', side_effect=lambda p: Path(p)), \
+                patch.object(f, 'red_libre'):
+            with self.assertRaisesRegex(f.Rechazo, 'cambio autorizado abierto'):
+                f.restaurar(argparse.Namespace(archivo=str(self.raiz / 'x.gpg'), clave='k', raiz=str(destino),
+                                               subred_salida='10.0.0.0/28', subred_pisee='10.0.1.0/29'))
+        self.assertFalse(destino.exists())
+        self.assertFalse(destino.with_name('.restaurada.restaurando').exists())
+
+
+def stat_mode(path):
+    import stat as _stat
+    return _stat.S_IMODE(Path(path).stat().st_mode)
+
+
 if __name__ == '__main__':
     unittest.main()

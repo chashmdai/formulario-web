@@ -302,7 +302,34 @@ case('no-zip-cabecera.docx', b'%PDF-1.4\n' + b'x' * 64, 'no es un ZIP', "b'PK\\x
 case('no-docx-sin-principal.docx', ooxml('docx', drop=('word/document.xml',)), 'falta la parte principal', 'required not in names')
 case('no-docx-raiz.docx', lambda p: ooxml('docx', parts={'word/document.xml': f'<w:otro xmlns:w="{W}"/>'})(p), 'raíz de la parte principal', 'main.tag!=roots')
 case('no-docx-content-types.docx', ooxml('docx', parts={'[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'}),
-     'tipo de contenido de la parte principal ausente', "n.attrib.get('PartName')")
+     'tipo de contenido de la parte principal ausente', "[0].lower()!=expected")
+
+# BF1 (HF-01): tipo efectivo OPC de la parte principal = su Override o, si no hay, el Default de la extensión.
+XLSX_MAIN = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+XLSM_MAIN = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
+
+
+def ctypes(*items):
+    body = ''.join(f'<Default Extension="{v}" ContentType="{t}"/>' if k == 'D' else f'<Override PartName="{v}" ContentType="{t}"/>'
+                   for k, v, t in items)
+    return {'[Content_Types].xml': '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' + body
+            + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'}
+
+
+case('ok-xlsx-default.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', XLSX_MAIN))), 'BF1: tipo de la parte principal solo por Default')
+case('ok-xlsx-default-mayusculas.xlsx', ooxml('xlsx', parts=ctypes(('D', 'XML', XLSX_MAIN.upper()))), 'BF1: Default sin distinguir mayúsculas')
+case('no-xlsx-default-macroenabled.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', XLSM_MAIN))), 'BF1: Default macroEnabled', "[0].lower()!=expected")
+case('no-xlsx-override-macroenabled.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', XLSX_MAIN), ('O', '/xl/workbook.xml', XLSM_MAIN))),
+     'BF1: Override macroEnabled con Default correcto (el Override prevalece)', "[0].lower()!=expected")
+case('no-xlsx-sin-tipo.xlsx', ooxml('xlsx', parts=ctypes()), 'BF1: ni Override ni Default de la parte principal', "[0].lower()!=expected")
+case('no-xlsx-default-generico.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', 'application/xml'))), 'BF1: Default genérico sin Override', "[0].lower()!=expected")
+case('no-xlsx-override-generico.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', XLSX_MAIN), ('O', '/xl/workbook.xml', 'application/xml'))),
+     'BF1: Override genérico con Default correcto (el Override prevalece)', "[0].lower()!=expected")
+case('no-xlsx-default-duplicado.xlsx', ooxml('xlsx', parts=ctypes(('D', 'xml', XLSX_MAIN), ('D', 'XML', XLSX_MAIN))),
+     'BF1: Default duplicado de la extensión', "len(defaults)>1")
+case('no-xlsx-override-duplicado.xlsx', ooxml('xlsx', parts=ctypes(('O', '/xl/workbook.xml', XLSX_MAIN), ('O', '/XL/workbook.xml', XLSX_MAIN))),
+     'BF1: Override duplicado de la parte principal', "len(overrides)>1")
 case('no-docx-sin-rels.docx', ooxml('docx', drop=('_rels/.rels',)), 'falta _rels/.rels', "'_rels/.rels' not in names")
 case('no-docx-sin-officedocument.docx', ooxml('docx', root_rels=rels(('rId1', 'image', 'word/document.xml', False))), 'sin relación officeDocument',
      "endswith('/officeDocument')")

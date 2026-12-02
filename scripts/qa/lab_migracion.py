@@ -13,13 +13,18 @@ sintéticos) y ejecuta `actualizar` desde un paquete de release DDN_RELEASE_V2: 
 misma con las imágenes anteriores borradas, actualización correcta, corpus del inspector desplegado, restauración
 aislada del respaldo previo con las imágenes candidatas y respaldo automático (retención, verificación fallida,
 espacio insuficiente, concurrencia y archivos ajenos). Las fallas se inyectan con infra/formulario/lab/bin (inertes
-sin LAB_INYECCION y la marca /run/ddn-lab-herramientas, que solo monta este LAB).
+sin LAB_INYECCION y la marca /run/ddn-lab-herramientas, que solo monta este LAB). El estado inicial (imágenes y Flyway)
+es un parámetro: por defecto el de A08 (6f886eb, V13); BF1 de SIGER 0.9.2 parte de las imágenes del paquete en
+producción (siger-v0.9.1, V14). Paso i (BF1): cambios autorizados (rotación de la contraseña temporal, deriva previa,
+actualizar con un cambio abierto, encendido de los antecedentes sin ClaveÚnica aprobada y su reversión según §12, y
+restauración de un respaldo con cambios cerrados).
 
 Solo recursos propios `ddn-lab-*` / `formulario-lab*`; nunca /srv ni contenedores ajenos.
 
   python3 scripts/qa/lab_migracion.py --trabajo ~/.cache/fq/labmig --jar-anterior <jar V12> --imagen-app <imagen>
   python3 scripts/qa/lab_migracion.py --escenario actualizacion --trabajo <dir> --jar-anterior <jar V12> \
-    --paquete <release-sha12> --imagen-app-anterior <app anterior> --imagen-inspector-anterior <inspector anterior>
+    --paquete <release-sha12> --imagen-app-anterior <app anterior> --imagen-inspector-anterior <inspector anterior> \
+    [--flyway-inicial 14] [--pasos b,c,d,e,f,g,h,i]
 """
 import argparse
 import hashlib
@@ -261,6 +266,7 @@ cp pki/proxy/origin-ca.crt {self.w}/ca.pem; chmod 0644 {self.w}/ca.pem''')
 
 # ============================================================================ escenario `actualizacion` (A08a)
 ACT, ENSAYO = 'formulario-lab', 'formulario-lab-ensayo'
+REDES = ('datos', 'inspeccion', 'salida', 'pisee_privada', 'pisee_salida')  # redes de infra/formulario/compose.yml (§10.4)
 
 
 def host(args, check=True):
@@ -289,6 +295,7 @@ def escenario_actualizacion(a):
     herramienta_paquete = Path(a.herramienta_paquete or a.paquete).absolute()
     manifiesto = json.loads((paquete / 'manifiesto.json').read_text())
     assert manifiesto['schema'] == 'DDN_RELEASE_V2', manifiesto['schema']
+    FINAL = str(manifiesto['flywayMaxima'])
     pasos = set(a.pasos.split(','))
     lab = Lab(a.trabajo, a.jar_anterior, a.imagen_app_anterior)
     lab.w.mkdir(parents=True, exist_ok=True)
@@ -354,6 +361,24 @@ def escenario_actualizacion(a):
     def env_dict(texto):
         return dict(l.split('=', 1) for l in texto.splitlines() if '=' in l)
 
+    def redes_ensayo():
+        return sorted(host(['docker', 'network', 'ls', '--format', '{{.Name}}', '--filter',
+                            f'label=com.docker.compose.project={ENSAYO}']).split())
+
+    def limpiar_ensayo():
+        """Borrado de solo los recursos del ensayo con los comandos de §10.4 (redes nombradas, nunca down -v) y
+        comprobación de que no queda ningún contenedor, volumen ni red del proyecto."""
+        lab.tool('detener', '--raiz', ensayo, check=False)
+        lab.root(f'docker compose -p {ENSAYO} down; docker volume rm {ENSAYO}_mysql-data', check=False)
+        R.setdefault('redesTrasDown', []).append(redes_ensayo())  # dato: lo que `down` sin -f dejó
+        lab.root('docker network rm ' + ' '.join(f'{ENSAYO}_{r}' for r in REDES) + ' 2>&1 | grep -v "No such network" || true; '
+                 f'rm -rf {ensayo} {lab.w}/srv/.formulario-ensayo.bloqueo', check=False)
+        restos = [host(['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={ENSAYO}']),
+                  host(['docker', 'volume', 'ls', '-q', '--filter', f'label=com.docker.compose.project={ENSAYO}']),
+                  host(['docker', 'network', 'ls', '-q', '--filter', f'label=com.docker.compose.project={ENSAYO}']),
+                  host(['docker', 'network', 'ls', '-q', '--filter', f'name={ENSAYO}_'])]
+        return restos == ['', '', '', ''] and not ensayo.exists()
+
     try:
         # a) Estado inicial que emula producción: origen anterior -> transición a /srv/formulario con app e
         #    inspector REAL de la versión anterior (Flyway V13), identidad PISEE simulada y datos sintéticos.
@@ -383,7 +408,7 @@ def escenario_actualizacion(a):
         inicial = estado()
         R['inicial'] = {k: inicial[k] for k in ['imagenes', 'salud', 'conteos', 'flyway', 'inspectorPy']}
         anteriores = {'app': inicial['imagenes']['app'], 'inspector': inicial['imagenes']['inspector']}
-        C['a.estadoInicial'] = (inicial['flyway'] == '13' and sanos(inicial)
+        C['a.estadoInicial'] = (inicial['flyway'] == a.flyway_inicial and sanos(inicial)
                                 and anteriores['app'] == host(['docker', 'image', 'inspect', '--format', '{{.Id}}', a.imagen_app_anterior])
                                 and anteriores['inspector'] == host(['docker', 'image', 'inspect', '--format', '{{.Id}}', a.imagen_inspector_anterior])
                                 and inicial['conteos']['citizen_attachment'] >= 2 and inicial['conteos']['citizen_submission'] >= 2)
@@ -407,11 +432,11 @@ def escenario_actualizacion(a):
                       and all(despues[v] == anteriores['app' if v == 'FORM_IMAGE' else 'inspector'] for v in ajustadas))
             R.setdefault('envAjustado', {})[origen] = sorted(ajustadas)
             return {'rc': rc != 0, 'revertida': bool(informe), 'imagenes': {s: e['imagenes'][s] for s in anteriores} == anteriores,
-                    'sanos': sanos(e), 'flyway14': e['flyway'] == '14', 'env': env_ok, 'verificar': ok_v,
+                    'sanos': sanos(e), 'flywayFinal': e['flyway'] == FINAL, 'env': env_ok, 'verificar': ok_v,
                     'origen': (informe.get('reversion') or {}).get('imagenes') == {'inspector': origen, 'app': origen}}
 
         if 'b' in pasos:
-            # b) Falla inyectada después de migrar: inspector, app y proxy anteriores sanos sobre V14.
+            # b) Falla inyectada después de migrar: inspector, app y proxy anteriores sanos sobre la versión final.
             lab.root(f'mkdir -p {lab.w}/estado-b')
             rc, r = actualizar({'LAB_INYECCION': 'falla-actualizar', 'LAB_ESTADO': f'{lab.w}/estado-b'})
             R['b'] = revertido(r, rc, 'local')
@@ -434,7 +459,7 @@ def escenario_actualizacion(a):
             ultima = datos['actualizaciones'][-1]
             antes, despues = env_dict(inicial['env']), env_dict(e['env'])
             commit_py = sh(['git', '-C', str(REPO), 'show', f'{manifiesto["commit"]}:infra/media/inspector.py']).stdout
-            R['d'] = {'rc0': rc == 0, 'verificar': ok_v, 'flyway14': e['flyway'] == '14', 'sanos': sanos(e),
+            R['d'] = {'rc0': rc == 0, 'verificar': ok_v, 'flywayFinal': e['flyway'] == FINAL, 'sanos': sanos(e),
                       'appDelPaquete': e['imagenes']['app'] == R['cargadas']['imagen'],
                       'inspectorDelPaquete': e['imagenes']['inspector'] == R['cargadas']['imagenInspector'],
                       'inspectorPyDelCommit': e['inspectorPy'] == manifiesto['inspectorSha256'] == hashlib.sha256(commit_py).hexdigest(),
@@ -460,9 +485,12 @@ def escenario_actualizacion(a):
                          f'--corpus {REPO}/scripts/qa/fixtures/inspector --generados {gen} --evidencia {lab.w}/corpus.json', check=False)
             salida = r.stdout.decode()
             R['e'] = {'rc0': r.returncode == 0, 'resumen': salida.strip().splitlines()[-1] if salida.strip() else ''}
-            C['e.corpus180'] = r.returncode == 0 and R['e']['resumen'] == '180 casos, 0 fallas.'
+            total = (len(json.loads((REPO / 'scripts/qa/fixtures/inspector/manifiesto.json').read_text()))
+                     + len(json.loads(leer(gen / 'esperado.json'))))
+            R['e']['casos'] = total
+            C['e.corpus'] = r.returncode == 0 and R['e']['resumen'] == f'{total} casos, 0 fallas.'
         if 'f' in pasos:
-            # f) Restauración aislada del respaldo previo (el primero: V13) con las imágenes candidatas; validación
+            # f) Restauración aislada del respaldo previo (el primero: estado inicial) con las imágenes candidatas; validación
             #    cerrada; borrado solo de sus recursos con los comandos de §10.
             previo = sorted(p for p in lab.root(f'ls {respaldos}').stdout.decode().split()
                             if p.startswith('formulario-preactualizacion-') and p.endswith('.gpg'))[0]
@@ -474,18 +502,14 @@ def escenario_actualizacion(a):
             lab.tool('arrancar', '--raiz', ensayo, '--validacion')
             _, v = lab.tool('verificar', '--raiz', ensayo, '--validacion', check=False)
             ins = contenedor(ENSAYO, 'inspector')
-            lab.tool('detener', '--raiz', ensayo)
-            lab.root(f'docker compose -p {ENSAYO} down && docker volume rm {ENSAYO}_mysql-data && rm -rf {ensayo} '
-                     f'{lab.w}/srv/.formulario-ensayo.bloqueo')
-            restos = [host(['docker', kind, 'ls', '-q', '--filter', f'label=com.docker.compose.project={ENSAYO}'])
-                      for kind in ['container', 'volume', 'network']]
-            restos[0] = host(['docker', 'ps', '-aq', '--filter', f'label=com.docker.compose.project={ENSAYO}'])
+            R['fRedes'] = redes_ensayo()  # antes de borrar: las cinco del proyecto
+            sin_restos = limpiar_ensayo()
             ok_v, _ = verificar_ok()
             R['f'] = {'flyway': (R['fRestauracion'].get('flywayAntes'), R['fRestauracion'].get('flywayDespues')),
                       'validacion': v.get('ok') is True, 'inspectorCandidato': ins['Image'] == R['cargadas']['imagenInspector'],
-                      'sinRestos': restos == ['', '', ''] and not ensayo.exists(), 'produccionIntacta': ok_v}
-            C['f.ensayoAislado'] = (R['f']['flyway'] == ('13', '14') and R['f']['validacion'] and R['f']['inspectorCandidato']
-                                    and R['f']['sinRestos'] and R['f']['produccionIntacta'])
+                      'sinRestos': sin_restos, 'produccionIntacta': ok_v}
+            C['f.ensayoAislado'] = (R['f']['flyway'] == (a.flyway_inicial, FINAL) and R['f']['validacion']
+                                    and R['f']['inspectorCandidato'] and R['f']['sinRestos'] and R['f']['produccionIntacta'])
         if 'g' in pasos:
             # g) Respaldo automático con la herramienta instalada (la que ejecuta la unidad systemd).
             auto = ['respaldar', '--raiz', raiz, '--automatico', '--mantenimiento', '--clave', clave]
@@ -551,6 +575,122 @@ def escenario_actualizacion(a):
             r2 = sh(['systemd-analyze', 'calendar', '*-*-* 04:10:00 America/Santiago'], check=False)
             R['h'] = {'verify': r1.returncode, 'calendar': r2.stdout.decode().strip().splitlines()[:2]}
             C['h.systemd'] = r1.returncode == 0 and r2.returncode == 0
+        if 'i' in pasos:
+            # i) Cambios autorizados (BF1 de SIGER 0.9.2) con la herramienta instalada (la del paquete desde d).
+            HASH, CLARA, CONFIG = 'keys/acceso-temporal-password.hash', 'secrets/acceso-temporal-password', 'config/application.properties'
+            staging = lab.w / 'staging'
+
+            def ca(*args):
+                return lab.tool('cambio-autorizado', *args, '--raiz', raiz, check=False, herramienta=instalada)
+
+            def verif():
+                _, v = lab.tool('verificar', '--raiz', raiz, check=False, herramienta=instalada)
+                return v.get('ok') is True, v.get('problemas', [])
+
+            def copia(rel):  # copia con propietario y modo, para volver al estado autorizado sin cambiar el inodo
+                lab.root(f'cp -p {raiz}/{rel} {staging}/i-{Path(rel).name}')
+
+            def volver(rel):
+                lab.root(f'cat {staging}/i-{Path(rel).name} > {raiz}/{rel}')
+
+            def huella(rel):
+                return lab.root(f'sha256sum {raiz}/{rel}').stdout.decode().split()[0]
+
+            def recrear_app():  # orden de §10.8 (solo app), con los overlays del LAB
+                datos = json.loads(leer(raiz / 'instalacion.json'))
+                archivos = ' '.join(f'-f {shlex.quote(str(x))}' for x in [raiz / 'infra/compose.yml', *datos.get('overlays', [])])
+                return lab.root(f'docker compose --project-name {ACT} --env-file {raiz}/formulario.env {archivos} '
+                                'up -d --no-deps --force-recreate --wait --wait-timeout 180 app', check=False).returncode
+
+            def antecedentes(valor):  # §12: abrir, editar la propiedad, cerrar
+                rc1, _ = ca('abrir', '--archivo', CONFIG, '--motivo', f'Antecedentes {valor} (LAB)')
+                lab.root(f"sed -i '/^formulario.antecedentes.habilitado=/d' {raiz}/{CONFIG} && "
+                         f"printf 'formulario.antecedentes.habilitado={valor}\\n' >> {raiz}/{CONFIG}")
+                rc2, r = ca('cerrar')
+                return rc1 == 0 and rc2 == 0 and r.get('estado') == 'CERRADO'
+
+            password_antes = (lab.w / 'password').read_text()
+            nueva, sal = secrets.token_urlsafe(32), secrets.token_bytes(16)
+            (staging / 'i-nueva.pw').write_text(nueva)
+            (staging / 'i-nueva.hash').write_text('pbkdf2-v5_8:' + (sal + hashlib.pbkdf2_hmac('sha256', nueva.encode(), sal, 310000, 32)).hex())
+
+            def rotar():
+                lab.root(f'cat {staging}/i-nueva.pw > {raiz}/{CLARA} && cat {staging}/i-nueva.hash > {raiz}/{HASH}')
+            origen_antes = huella('registro/origen-manifiesto.json')
+            # i1) Rotación sin abrir: verificar falla; vuelta al estado autorizado: conforme.
+            for rel in (CLARA, HASH, CONFIG):
+                copia(rel)
+            rotar()
+            ok1, prob1 = verif()
+            for rel in (CLARA, HASH):
+                volver(rel)
+            ok1b, _ = verif()
+            R['i1'] = {'falla': not ok1, 'problemas': [x for x in prob1 if x.startswith('Distinto')], 'vuelve': ok1b}
+            C['i1.rotacionSinAbrirFalla'] = (not ok1 and {f'Distinto {CLARA}', f'Distinto {HASH}'} <= set(prob1) and ok1b)
+            # i2) Abrir, actualizar con el cambio abierto (se niega), cambiar, cerrar: verificar conforme y acceso
+            #     temporal con la contraseña nueva (la anterior ya no vale).
+            rc, r = ca('abrir', '--archivo', HASH, '--archivo', CLARA, '--motivo', 'Rotación de la contraseña temporal (LAB)')
+            ok2a, prob2a = verif()
+            env_previo = leer(raiz / 'formulario.env')
+            n_respaldos = len(lab.root(f'ls {respaldos}').stdout.decode().split())
+            rc_act, r_act = actualizar()
+            R['i2actualizar'] = {'rc': rc_act, 'error': error_de(r_act)[:300]}
+            C['i2.actualizarConCambioAbiertoSeNiega'] = (rc_act != 0 and 'abierto' in error_de(r_act)
+                                                         and leer(raiz / 'formulario.env') == env_previo
+                                                         and len(lab.root(f'ls {respaldos}').stdout.decode().split()) == n_respaldos)
+            rotar()
+            rc_c, r_c = ca('cerrar')
+            ok2, prob2 = verif()
+            acceso = {'nueva': lab.acceso_temporal(P, nueva), 'anterior': lab.acceso_temporal(P, password_antes)}
+            traza = json.loads(leer(raiz / 'instalacion.json')).get('cambiosAutorizados', [])
+            texto = leer(raiz / 'instalacion.json')
+            R['i2'] = {'abrir': rc, 'abiertoFalla': (ok2a, [x for x in prob2a if x.startswith('Cambio')]), 'cerrar': r_c,
+                       'verificar': ok2, 'problemas': prob2, 'acceso': acceso, 'eventos': [(e['evento'], e['id']) for e in traza]}
+            C['i2.abrirCambiarCerrar'] = (rc == 0 and not ok2a and any(x.startswith('Cambio autorizado') for x in prob2a)
+                                          and rc_c == 0 and r_c.get('estado') == 'CERRADO' and ok2 and acceso['nueva'] == 303
+                                          and acceso['anterior'] != 303 and nueva not in texto and 'pbkdf2' not in texto
+                                          and huella('registro/origen-manifiesto.json') == origen_antes)
+            # i3) Deriva previa: abrir se rechaza y no la legitima.
+            lab.root(f"printf '\\n# deriva del LAB\\n' >> {raiz}/{CONFIG}")
+            rc, r = ca('abrir', '--archivo', CONFIG, '--motivo', 'Legitimar una deriva (LAB)')
+            ok3, prob3 = verif()
+            volver(CONFIG)
+            ok3b, _ = verif()
+            R['i3'] = {'rc': rc, 'error': error_de(r)[:200], 'verificar': (ok3, prob3), 'vuelve': ok3b}
+            C['i3.derivaPreviaRechazada'] = rc != 0 and 'deriva previa' in error_de(r) and not ok3 and ok3b
+            # i4) §12: encender sin ClaveÚnica aprobada -> app se niega a arrancar; el mismo ciclo para revertir.
+            encendido = antecedentes('true')
+            rc_on = recrear_app()
+            app = contenedor(ACT, 'app')
+            negativa = int(lab.root(f"docker logs {app['Id']} 2>&1 | grep -c 'exigen ClaveÚnica aprobada' || true").stdout.decode().strip() or 0)
+            apagado = antecedentes('false')
+            rc_off = recrear_app()
+            ok4, prob4 = verif()
+            e4 = estado()
+            acceso4 = lab.acceso_temporal(P, nueva)
+            R['i4'] = {'encendidoCerrado': encendido, 'rcEncendido': rc_on, 'appSeNiega': negativa, 'apagadoCerrado': apagado,
+                       'rcReversion': rc_off, 'verificar': ok4, 'problemas': prob4, 'sanos': sanos(e4), 'acceso': acceso4}
+            C['i4.encendidoSinClaveUnicaYReversion'] = (encendido and rc_on != 0 and negativa > 0 and apagado and rc_off == 0
+                                                        and ok4 and sanos(e4) and acceso4 == 303)
+            # i5) Respaldo con cambios cerrados -> restauración aislada: verificar conforme en la raíz nueva y la traza
+            #     conservada; borrado de solo sus recursos (§10.4).
+            _, rres = lab.tool('respaldar', '--raiz', raiz, '--salida', respaldos / f'formulario-bf1-{int(time.time())}.gpg',
+                               '--clave', clave, '--mantenimiento', herramienta=instalada)
+            _, R['i5Restauracion'] = lab.tool('restaurar', '--archivo', rres['archivo'], '--clave', clave, '--raiz', ensayo,
+                                              '--proyecto', ENSAYO, '--puerto', P2, '--puerto-validacion', V2,
+                                              '--subred-salida', '10.203.77.0/28', '--subred-pisee', '10.203.78.0/29',
+                                              '--imagen-app', manifiesto['imagenId'], '--imagen-inspector', manifiesto['imagenInspectorId'],
+                                              '--overlay', overlay, herramienta=del_paquete)
+            lab.tool('arrancar', '--raiz', ensayo, '--validacion')
+            _, v5 = lab.tool('verificar', '--raiz', ensayo, '--validacion', check=False)
+            traza_ensayo = json.loads(leer(ensayo / 'instalacion.json')).get('cambiosAutorizados', [])
+            traza_prod = json.loads(leer(raiz / 'instalacion.json')).get('cambiosAutorizados', [])
+            sin_restos = limpiar_ensayo()
+            ok5, _ = verif()
+            R['i5'] = {'validacion': v5.get('ok') is True, 'problemas': v5.get('problemas'), 'trazaConservada': traza_ensayo == traza_prod,
+                       'eventos': len(traza_ensayo), 'sinRestos': sin_restos, 'produccionIntacta': ok5}
+            C['i5.restaurarConCambiosCerrados'] = all(R['i5'][k] for k in ['validacion', 'trazaConservada', 'sinRestos', 'produccionIntacta'])
+            lab.root(f'rm -f {staging}/i-*')
     finally:
         (lab.w / 'resultado.json').write_text(json.dumps(R, indent=2, default=str))
         if not a.conservar:
@@ -570,7 +710,8 @@ def main():
                    'por defecto, --paquete')
     p.add_argument('--imagen-app-anterior', help='actualizacion: imagen de la aplicación en producción')
     p.add_argument('--imagen-inspector-anterior', help='actualizacion: imagen del inspector en producción')
-    p.add_argument('--pasos', default='b,c,d,e,f,g,h', help='actualizacion: escenarios a ejecutar (a siempre)')
+    p.add_argument('--pasos', default='b,c,d,e,f,g,h,i', help='actualizacion: escenarios a ejecutar (a siempre)')
+    p.add_argument('--flyway-inicial', default='13', help='actualizacion: versión de Flyway del estado inicial (A08: 13; BF1: 14)')
     p.add_argument('--conservar', action='store_true')
     a = p.parse_args()
     if a.escenario == 'actualizacion':
