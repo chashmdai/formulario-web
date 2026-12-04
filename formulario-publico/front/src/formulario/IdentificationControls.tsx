@@ -254,8 +254,12 @@ function IdentificationControlsView({journey, session, nna = false, children, id
   function changeKnowsRun(next: boolean) {
     if (busy) return;
     invalidate(); setKnowsRun(next);
-    if (!next) { setNumero(''); setDv(''); void review(false); }
+    if (!next) { setNumero(''); setDv(''); }
   }
+  // Como la opción extranjera: revisar sin RUN después del render que ya retiró la vista anterior.
+  useEffect(() => {
+    if (nna && !knowsRun && restored && phase === 'INICIAL' && !view && journey.estado === 'BORRADOR') void review(false);
+  }, [nna, knowsRun, restored, phase, view, journey.estado]);
   const verifiedNames: Declarations = identity ? {
     primerNombre: identity.nombresComponentes?.[0], segundoNombre: identity.nombresComponentes?.slice(1).join(' ') || undefined,
     primerApellido: identity.apellidosComponentes?.[0], segundoApellido: identity.apellidosComponentes?.slice(1).join(' ') || undefined,

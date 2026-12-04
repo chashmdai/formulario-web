@@ -169,6 +169,49 @@ describe('Identificación ciudadana conectada al servidor', () => {
     expect(screen.queryByRole('textbox', {name: /^RUN/})).toBeNull();
     expect((screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}) as HTMLInputElement).checked).toBe(true);
   });
+  describe('NNA: continuar sin RUN después de revisar un RUN', () => {
+    const nnaJourney: Journey = {...journey, tipo: 'NNA', aceptaCanal: false};
+    const withRun = (): IdentityView => ({...empty(), personaId: 'presentador-nna', runInformado: true, camposFaltantes: ['edad'], camposObligatorios: []});
+    const withoutRun = (): IdentityView => ({...empty(), personaId: 'presentador-nna', runInformado: false,
+      camposFaltantes: ['primerNombre', 'segundoNombre', 'primerApellido', 'segundoApellido', 'edad'], camposObligatorios: ['primerNombre', 'primerApellido']});
+    beforeEach(() => { vi.mocked(identifyPerson).mockImplementation(async (_j, _p, _r, run) => run ? withRun() : withoutRun()); });
+    /** Los campos declarables aparecen sin guardar y la vista sin RUN se pide después de retirar la identidad con RUN. */
+    async function expectDeclarableWithoutRun() {
+      const first = await screen.findByRole('textbox', {name: /^Primer nombre/}) as HTMLInputElement;
+      const surname = screen.getByRole('textbox', {name: /^Primer apellido/}) as HTMLInputElement;
+      expect(first.required).toBe(true);expect(surname.required).toBe(true);
+      const last = vi.mocked(identifyPerson).mock.calls.at(-1)!;
+      expect(last.slice(0, 3)).toEqual([nnaJourney.id, 'presentador-nna', 'PRESENTADOR']);expect(last[3]).toBeUndefined();expect(last[4]).toBeUndefined();
+      expect(vi.mocked(resetPerson).mock.invocationCallOrder.at(-1)!).toBeLessThan(vi.mocked(identifyPerson).mock.invocationCallOrder.at(-1)!);
+      expect(declarePerson).not.toHaveBeenCalled();
+    }
+    async function reviewRun() {
+      mount({journey: nnaJourney, nna: true});
+      expect(await screen.findByRole('textbox', {name: /^Primer nombre/})).toBeTruthy();
+      await userEvent.click(screen.getByRole('radio', {name: 'Sí, quiero ingresarlo'}));
+      await run();await userEvent.click(screen.getByRole('button', {name: 'Revisar mi RUN'}));
+      await waitFor(() => expect(identifyPerson).toHaveBeenLastCalledWith(nnaJourney.id, 'presentador-nna', 'PRESENTADOR', '12345678', '5'));
+      // Con antecedentes registrales los nombres no son declarables: el cambio de vista es observable.
+      await waitFor(() => expect(screen.queryByRole('textbox', {name: /^Primer nombre/})).toBeNull());
+      vi.mocked(resetPerson).mockClear();
+    }
+    it('por el botón «Continuar sin RUN»', async () => {
+      await reviewRun();await userEvent.click(screen.getByRole('button', {name: 'Continuar sin RUN'}));
+      await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);
+    });
+    it('por el radio «No sé mi RUN»', async () => {
+      await reviewRun();await userEvent.click(screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}));
+      await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);
+    });
+    it('después de recargar con RUN informado', async () => {
+      vi.mocked(getPerson).mockResolvedValue(withRun());
+      mount({journey: nnaJourney, nna: true});
+      expect(await screen.findByText(/Ya informaste un RUN/)).toBeTruthy();
+      expect(identifyPerson).not.toHaveBeenCalled();expect(screen.queryByRole('textbox', {name: /^Primer nombre/})).toBeNull();
+      await userEvent.click(screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}));
+      await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);expect(identifyPerson).toHaveBeenCalledTimes(1);
+    });
+  });
   it('CU muestra únicamente la identidad propia de sesión y deriva el RUN en servidor', async () => {
     vi.mocked(identifyPerson).mockResolvedValue({...empty(), autenticada: true, camposFaltantes: [], camposObligatorios: []});
     mount({journey: {...journey, tipo: 'ADULTO_CU'}, session: {authenticated: true, environment: 'SANDBOX', loginAvailable: true,
