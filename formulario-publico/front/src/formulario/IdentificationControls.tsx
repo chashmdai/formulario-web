@@ -307,8 +307,8 @@ function IdentificationControlsView({journey, session, nna = false, children, id
     {preservedRun && <div className="field-help"><p>Ya informaste un RUN en este recorrido. No es necesario volver a ingresarlo.</p><button type="button" className="btn btn-secondary" disabled={busy} onClick={invalidate}>Corregir el RUN informado</button></div>}
     {identity && <section className="verified-identity" aria-labelledby={`${prefix}-verified-title`}>
       <div className="verified-identity-head">
-        <span className="verified-lock" aria-hidden="true"><svg className="icon small"><use href="#i-lock" /></svg></span>
-        <div><h3 id={`${prefix}-verified-title`}>Datos verificados con ClaveÚnica</h3><p>No se pueden modificar en este formulario.</p></div>
+        <h3 id={`${prefix}-verified-title`}>Datos verificados con ClaveÚnica</h3>
+        <p>No se pueden modificar en este formulario.</p>
       </div>
       <dl className="verified-list">{verified.map(([label, value, id]) => <div key={id}><dt>{label}</dt><dd id={id}>{value}</dd></div>)}</dl>
     </section>}
@@ -320,7 +320,7 @@ function IdentificationControlsView({journey, session, nna = false, children, id
         {nna && <button className="btn btn-secondary" id="nna-skip-run" type="button" disabled={busy} onClick={() => changeKnowsRun(false)}>Continuar sin RUN</button>}
       </div>}
     </div>
-    {(nna || cu || foreign || preservedRun) && statusMarkup}
+    {(nna || cu || foreign || preservedRun) && (!identity || busy || failure) && statusMarkup}
     {phase === 'ERROR' && <button className="btn btn-secondary" type="button" onClick={() => void (view?.estado === 'CONSULTANDO' ? refresh() : review())}>Volver a intentar</button>}
     <div className={nna ? 'form-grid nna-basics' : 'identity-input-grid'} id={nna ? undefined : 'adult-personal-fields'} hidden={!fields.length && !children}>
       {fields.map(m => {

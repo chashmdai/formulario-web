@@ -181,6 +181,41 @@ describe('Identificación ciudadana conectada al servidor', () => {
     expect(identifyPerson).toHaveBeenCalledWith(journey.id, 'presentador-adulto', 'PRESENTADOR');
     expect(screen.queryByLabelText('Fecha de nacimiento')).toBeNull();expect(screen.queryByRole('button', {name: 'Revisar RUN'})).toBeNull();
   });
+  it('con ClaveÚnica anuncia la revisión y el error, y retira el aviso de RUN al completar', async () => {
+    const mensaje = 'Completa los datos solicitados. La revisión del RUN no acredita tu identidad.';
+    vi.mocked(getPerson).mockRejectedValue(new ApiError(503));
+    vi.mocked(identifyPerson).mockResolvedValue({...empty(), autenticada: true, camposFaltantes: ['fechaNacimiento'], mensaje});
+    mount({journey: {...journey, tipo: 'ADULTO_CU'}, session: {authenticated: true, environment: 'SANDBOX', loginAvailable: true,
+      identity: {run: '12345678-5', nombres: 'NOMBRE CONTROLADO', apellidos: 'APELLIDO CONTROLADO'}}});
+
+    expect(screen.getByRole('status').textContent).toContain('Estamos revisando tus datos');
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('No pudimos guardar o revisar tus datos'));
+    await userEvent.click(screen.getByRole('button', {name: 'Volver a intentar'}));
+    await screen.findByLabelText(/^Fecha de nacimiento/);
+
+    const verified = screen.getByRole('region', {name: 'Datos verificados con ClaveÚnica'});
+    expect(within(verified).getByText('12.345.678-5')).toBeTruthy();
+    expect(within(verified).getByText('NOMBRE CONTROLADO')).toBeTruthy();
+    expect(within(verified).getByText('APELLIDO CONTROLADO')).toBeTruthy();
+    expect(within(verified).getByText('No se pueden modificar en este formulario.')).toBeTruthy();
+    expect(within(verified).queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText(mensaje)).toBeNull();
+  });
+  it.each(['ADULTO_DECLARADO', 'NNA'] as const)('con RUN declarado conserva el aviso de revisión en %s', async tipo => {
+    const mensaje = 'Completa los datos solicitados. La revisión del RUN no acredita tu identidad.';
+    const nna = tipo === 'NNA';
+    if (nna) vi.mocked(getPerson).mockResolvedValue({...empty(), personaId: 'presentador-nna', mensaje});
+    else vi.mocked(identifyPerson).mockResolvedValue({...empty(), mensaje});
+    mount({journey: {...journey, tipo}, nna});
+    if (!nna) {
+      await run();
+      await userEvent.click(screen.getByRole('button', {name: 'Revisar RUN'}));
+    }
+    await screen.findByText(mensaje);
+    expect(screen.getByRole('status').textContent).toContain(mensaje);
+    expect(screen.queryByRole('region', {name: 'Datos verificados con ClaveÚnica'})).toBeNull();
+  });
   it('una declaración tardía no actualiza otro recorrido después de desmontar el panel', async () => {
     const resolved = vi.fn();let complete!: (value: IdentityView) => void;
     vi.mocked(declarePerson).mockImplementation(() => new Promise(resolve => { complete = resolve; }));

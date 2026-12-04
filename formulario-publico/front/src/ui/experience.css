@@ -60,7 +60,6 @@ html[data-theme] .hero h1{font-size:clamp(1.9rem,3vw,2.6rem);line-height:1.18;le
 html[data-theme] #hero-description{font-size:1rem;line-height:1.65;max-width:70ch;color:var(--subtle);margin:0}
 html[data-theme] .form-toolbar{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:17px 21px;border:1px solid var(--neutral-border);border-radius:14px;background:var(--surface);box-shadow:none;margin-bottom:24px}
 html[data-theme] .toolbar-title strong{font-size:.95rem;color:var(--content);line-height:1.4}
-html[data-theme] .toolbar-overline{font-size:.62rem;letter-spacing:.12em;color:var(--link-tone)}
 html[data-theme] .toolbar-title small{font-size:.76rem;color:var(--subtle);margin-top:4px;display:block}
 html[data-theme] .toolbar-controls{gap:14px;flex:none}
 html[data-theme] .step-info{font-size:.8rem;color:var(--subtle);white-space:nowrap}

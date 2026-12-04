@@ -38,7 +38,6 @@ html[data-theme] #form-experience .manual-status.is-busy{border-color:var(--ui-a
 html[data-theme] #form-experience .manual-status.is-error{border-color:var(--ui-danger);background:var(--ui-danger-soft);color:var(--ui-danger)}
 html[data-theme] #form-experience .manual-status.is-done{border-left:3px solid var(--link-tone)}
 html[data-theme] .inline-spinner{width:1.05em;height:1.05em;margin:.2em 0 0;border-width:2px}
-html[data-theme] #form-experience .status-label.is-verified{border-color:var(--ui-success);background:var(--ui-success-soft);color:var(--ui-success);font-weight:600}
 
 /* Botones en curso: indicador dentro del propio botón; el texto se conserva para lectores de pantalla. */
 html[data-theme] .btn[aria-busy=true]{cursor:progress}
@@ -77,7 +76,7 @@ html[data-theme] #form-experience .char-counter.is-near-limit{color:var(--ui-war
 }
 
 /* Alto contraste: los nuevos estados conservan borde visible en lugar de fondos tenues. */
-html[data-theme=contrast] #form-experience :is(.field-note,.manual-status.is-busy,.manual-status.is-done,.status-label.is-verified){background:#000;border:1px solid #fff;color:#fff}
+html[data-theme=contrast] #form-experience :is(.field-note,.manual-status.is-busy,.manual-status.is-done){background:#000;border:1px solid #fff;color:#fff}
 html[data-theme=contrast] #form-experience .field-error:not([hidden])::before{background:#ffed55;color:#000}
 @media(forced-colors:active){
   html[data-theme] .btn[aria-busy=true]::after{border-color:ButtonText;border-right-color:transparent}
@@ -85,15 +84,13 @@ html[data-theme=contrast] #form-experience .field-error:not([hidden])::before{ba
 }
 
 /* Identidad verificada con ClaveÚnica: presentación estática (texto seleccionable), sin apariencia de campo editable. */
-html[data-theme] #form-experience .verified-identity{margin:0 0 22px;padding:18px 20px;border:1px solid var(--neutral-border);border-left:4px solid var(--ui-success);border-radius:12px;background:var(--surface-muted)}
-html[data-theme] #form-experience .verified-identity-head{display:flex;gap:12px;align-items:flex-start;margin-bottom:14px}
+html[data-theme] #form-experience .verified-identity{margin:0 0 22px;padding:18px 20px;border:1px solid var(--neutral-border);border-radius:12px;background:var(--surface-muted)}
+html[data-theme] #form-experience .verified-identity-head{margin-bottom:14px}
 html[data-theme] #form-experience .verified-identity-head h3{margin:0;font-size:1rem;line-height:1.4;color:var(--content)}
 html[data-theme] #form-experience .verified-identity-head p{margin:2px 0 0;font-size:.82rem;color:var(--subtle)}
-html[data-theme] #form-experience .verified-lock{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:var(--ui-success-soft);color:var(--ui-success)}
 html[data-theme] #form-experience .verified-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 24px;margin:0}
-html[data-theme] #form-experience .verified-list>div{min-width:0;padding-top:10px;border-top:1px solid var(--neutral-border)}
+html[data-theme] #form-experience .verified-list>div{min-width:0}
 html[data-theme] #form-experience .verified-list dt{font-size:.78rem;color:var(--subtle);margin:0 0 2px}
 html[data-theme] #form-experience .verified-list dd{margin:0;font-size:1rem;font-weight:600;color:var(--content);overflow-wrap:anywhere;user-select:text;cursor:text}
 @media(max-width:600px){html[data-theme] #form-experience .verified-list{grid-template-columns:minmax(0,1fr)}}
-html[data-theme=contrast] #form-experience .verified-identity{background:#000;border-color:#fff;border-left-color:#ffed55}
-html[data-theme=contrast] #form-experience .verified-lock{background:#000;color:#ffed55;border:1px solid #ffed55}
+html[data-theme=contrast] #form-experience .verified-identity{background:#000;border-color:#fff}

@@ -147,6 +147,17 @@ credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágene
 [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
 desactualizada para `/srv/formulario`).
 
+**10.0r2 Qué trae siger-v0.9.2-r2 desde siger-v0.9.2.** La base de la actualización es el Formulario de BF1
+(`eeb1058`, Flyway V14). El paquete `DDN_RELEASE_V2` de la etiqueta `siger-v0.9.2-r2` incluye el pulido de
+la interfaz pública. Con identidad de ClaveÚnica, la revisión se anuncia mientras está en curso y los errores
+se muestran si ocurren. Los datos verificados conservan su procedencia y se muestran como texto no editable.
+Flyway queda en V14 y la huella del código del inspector es la misma que en BF1.
+
+Este paquete se aplica en el paso **F2-0.9.2**, una vez cerrados B13 y el ciclo de B14, en una ventana autorizada.
+Usa el procedimiento de esta sección con el paquete de la nueva etiqueta y comprueba el commit y las huellas
+según 10.1. La actualización exige que no haya un cambio autorizado abierto (sección 13) y se hace en un día
+distinto al retiro del acceso temporal. En 10.7 comprueba la presentación con una sesión nueva de navegador.
+
 **10.0 Qué trae siger-v0.9.2 desde 4f94f4a.** Producción corre `4f94f4a` (`siger-v0.9.1`) en `/srv/formulario`,
 Flyway V14, desde F-0.9.1 (01/12/2026). El paquete de la etiqueta `siger-v0.9.2` (SIGER 0.9.2, gate BF1) lleva lo
 siguiente; la aplicación (backend y front), Flyway, los contratos y el Compose no cambian, y lo nuevo sigue **apagado**:

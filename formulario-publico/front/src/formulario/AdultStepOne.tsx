@@ -4,7 +4,6 @@ import { IdentificationControls } from "./IdentificationControls";
 
 /** Paso 1: identificación del presentador y preferencias de trato, separadas de la identidad. */
 export function AdultStepOne({ctx}: {ctx:AdultContext}) {
-  const verified = ctx.cu && ctx.session?.authenticated;
   return <section aria-labelledby="titulo-identificacion" className="paper" data-section-tone="identity" id="identificacion" hidden={(!ctx.full && ctx.step !== 1) || ctx.blockIdentity}>
     <div className="paper-top">
       <div className="paper-heading">
@@ -14,7 +13,7 @@ export function AdultStepOne({ctx}: {ctx:AdultContext}) {
           <p className="paper-caption">Te pediremos solo los datos que falten.</p>
         </div>
       </div>
-      <span className={`status-label${verified ? " is-verified" : ""}`} id="adult-identity-status">{verified ? "Identidad ClaveÚnica" : "Sin ClaveÚnica"}</span>
+      {!ctx.cu && <span className="status-label" id="adult-identity-status">Sin ClaveÚnica</span>}
     </div>
     <div className="paper-body">
       <IdentificationControls journey={ctx.journey} session={ctx.session} identityRef={ctx.identityRef} />
