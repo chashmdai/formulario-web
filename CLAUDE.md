@@ -26,7 +26,9 @@ npm --prefix formulario-publico/front run lint
 npm --prefix formulario-publico/front test -- --maxWorkers=2
 npm --prefix formulario-publico/front test -- src/formulario/adultRules.test.ts   # un archivo
 npm --prefix formulario-publico/front test -- -t "nombre del caso"                 # un caso
-npm --prefix formulario-publico/front run build   # tsc -b && vite build → front/dist
+npm --prefix formulario-publico/front run build   # tsc, vite build, portada prerrenderizada y variantes .br → front/dist
+npm --prefix formulario-publico/front run demo            # dist/ + API simulada en http://localhost:4400 (escenarios en pruebas/servidor.mjs)
+npm --prefix formulario-publico/front run test:navegador  # Playwright + axe sobre esa demostración; NAVEGADOR=webkit opcional. No corre en la CI
 
 # Backend (Spring Boot 4.1, H2 en pruebas). Excluir siempre las pruebas de carga.
 # siger.build.directory desvía la salida fuera de backend/target en clones compartidos.
@@ -77,7 +79,12 @@ docker build --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t formulario-h
 - El perfil Maven `agente-core` genera un JAR clasificado sin controladores ni configuración Spring, que consume `agente-custodia/`.
 - Los catálogos `front/src/formulario/territorio.json` y `paises.json` son compartidos: el pom los copia a `catalogos/` dentro del JAR y el Dockerfile verifica que existan junto con `static/index.html`.
 
-**Frontend** (`formulario-publico/front/src`): `prototipo/` (entrada, selección de audiencia, acceso de adultos), `formulario/` (pasos de adulto/NNA, reglas `*Rules.ts`, revisión, API, hash multimedia en un web worker), `nna/`, `ui/`. Las pruebas `*.test.tsx` se ubican junto al código; el setup está en `src/test/setup.ts`.
+**Frontend** (`formulario-publico/front/src`; diseño y decisiones en `docs/EXPERIENCIA_PLATAFORMA_2026-12-24.md`):
+- `app/`: rutas sobre la History API (`rutas.ts`: mismas direcciones que usa el backend; cada etapa es una entrada del historial), cabecera, preferencias, salida protegida y «Salir rápido». `inicio/`: portada (se prerrenderiza: sin atributos `style`, la CSP los descarta) y aviso de privacidad versionado. `formulario/`: `Asistente` (etapas), `NnaFlow`/`AdultFlow`, estado con suscripción por campo (`estado.ts`, `campos.tsx`), `useIdentificacion`, `useEnvio` (idempotencia), `Revision` y reglas puras `*Rules.ts`. `ui/`: componentes. `estilos/`: tokens y formularios. `provisional/`: ingreso v1 de laboratorio.
+- El `id` de cada campo es el nombre del dato en el contrato de recepción: no renombrar. La revisión nunca sobrevive a una edición. El botón de ClaveÚnica (`ui/claveunica.css`) no se adapta ni hereda estilos.
+- Los formularios marcan cambios en `change`, no en `input`: un render entre ambos eventos deshace la selección de un `<select>`.
+- `scripts/finalizar-build.mjs` cierra la compilación. `/assets/**` se sirve inmutable y en Brotli (`config/RecursosEstaticos`); el HTML y la API siguen `no-store`.
+- Las pruebas `*.test.tsx` se ubican junto al código; el doble de la API está en `src/test/api.ts` y el setup en `src/test/setup.ts`.
 
 **Otros componentes:**
 - `agente-custodia/`: agente Java nativo para Windows Server (lab 1.1.0), auxiliar y opcional para la recepción; la emisión hacia un Formulario en servicio está bloqueada.

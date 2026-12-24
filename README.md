@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="formulario-publico/front/src/prototipo/assets/logo.svg" alt="Defensoría de la Niñez" width="240" />
+  <img src="formulario-publico/front/src/assets/logo.svg" alt="Defensoría de la Niñez" width="240" />
 </p>
 
 <h1 align="center">Plataforma Digital de Comunicaciones</h1>
@@ -153,7 +153,7 @@ Azul: componentes desplegados. Verde: interoperabilidad registral operativa. Ám
 
 | Capa | Implementación |
 | :--- | :--- |
-| Experiencia ciudadana | React 19, TypeScript, Vite; pruebas con Vitest y Testing Library. |
+| Experiencia ciudadana | React 19, TypeScript, Vite y CSS propio, sin librería de componentes; portada prerrenderizada. Pruebas con Vitest, Testing Library, Playwright y axe. [Diseño y arquitectura](docs/EXPERIENCIA_PLATAFORMA_2026-12-24.md). |
 | Servicios y datos | Java 25, Spring Boot 4.1, JDBC, Flyway; MySQL 8.4 y H2 para pruebas. |
 | Infraestructura | Linux/Ubuntu, Docker Compose, Caddy y HTTPS. |
 | Inspección | ClamAV y herramientas de inspección documental aisladas en Inspector. |
@@ -184,6 +184,8 @@ mvn -B -ntp -f formulario-publico/backend/pom.xml \
   -Dsiger.build.directory="$(pwd)/.local/desarrollo-target" \
   '-Dtest=*Test,!Carga*Test' verify
 ```
+
+Para **ver la interfaz completa sin backend**, con datos sintéticos y escenarios de error: `npm --prefix formulario-publico/front run demo` tras el `build` (http://localhost:4400). `npm --prefix formulario-publico/front run test:navegador` recorre esa misma demostración en Chromium (requiere `npx playwright install chromium-headless-shell`).
 
 Esta batería utiliza frontend y pruebas backend/H2 sin credenciales gubernamentales ni SIGER. No despliega ni migra la base del servicio. Para trabajar la interfaz: `npm --prefix formulario-publico/front run dev`; Vite usa localhost y requiere un backend local separado para las API. No sustituye HTTPS ni los callbacks oficiales.
 
