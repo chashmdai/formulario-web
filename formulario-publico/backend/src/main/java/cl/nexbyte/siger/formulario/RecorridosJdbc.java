@@ -365,6 +365,25 @@ public final class RecorridosJdbc {
             return HexFormat.of().formatHex(mac.doFinal(address.getBytes(StandardCharsets.UTF_8)));
         } catch(GeneralSecurityException e){throw new IllegalStateException("Control de abuso no disponible");}
     }
+    private final java.util.concurrent.atomic.AtomicLong ventanaDepurada=new java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE);
+    /**
+     * Una vez por ventana y fuera de la transacción del contador: un DELETE por {@code window_ms} (sin índice) recorre y
+     * bloquea las filas de los demás orígenes, y dos ingresos simultáneos se interbloqueaban en MySQL. Aquí se eligen las
+     * antiguas sin bloquear y se borran por su clave. Una incidencia no afecta al ciudadano; se reintenta después.
+     */
+    private void depurarContadores(long window) {
+        long previous=ventanaDepurada.get();
+        if(previous==window||!ventanaDepurada.compareAndSet(previous,window))return;
+        long limit=window-Duration.ofDays(1).toMillis();
+        try {
+            for(int batch=0;batch<20;batch++) {
+                var old=new ArrayList<Object>(db.sql.queryForList("SELECT bucket_id FROM citizen_abuse_bucket WHERE window_ms<? ORDER BY bucket_id LIMIT 500",String.class,limit));
+                if(old.isEmpty())return;
+                String keys=String.join(",",Collections.nCopies(old.size(),"?"));old.add(limit);
+                db.sql.update("DELETE FROM citizen_abuse_bucket WHERE bucket_id IN ("+keys+") AND window_ms<?",old.toArray());
+            }
+        } catch(org.springframework.dao.DataAccessException retry){ventanaDepurada.compareAndSet(window,previous);}
+    }
     private void limitar(String address,boolean start) {
         String id=bucket(address);long window=clock.millis()/3600000L*3600000L;
         for(int attempt=0;attempt<2;attempt++) {
@@ -378,8 +397,8 @@ public final class RecorridosJdbc {
                         if(start?starts>=12:lookups>=12)throw new FalloTecnico(429);
                         db.sql.update("UPDATE citizen_abuse_bucket SET window_ms=?,starts=?,lookups=? WHERE bucket_id=?",window,starts+(start?1:0),lookups+(start?0:1),id);
                     }
-                    db.sql.update("DELETE FROM citizen_abuse_bucket WHERE window_ms<?",window-Duration.ofDays(1).toMillis());return null;
-                });return;
+                    return null;
+                });depurarContadores(window);return;
             } catch(DuplicateKeyException race){if(attempt==1)throw new FalloTecnico(429);}
         }
     }
