@@ -21,13 +21,13 @@ describe('Tarjetas adultas del mockup',()=>{
   });
   it('una institución no se envía como persona ni conserva alias inactivo',async()=>{
     render(<Harness initial={{id:'senalado-1',role:'PERSONA_SENALADA',detalles:{alias:'Apodo anterior'}}} />);await screen.findByRole('textbox',{name:/Primer nombre/});
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:/¿A quién puedes identificar/}),'institucion');expect(screen.queryByRole('textbox',{name:/Primer nombre/})).toBeNull();
+    await userEvent.click(screen.getByRole('radio',{name:'Institución u organización'}));expect(screen.queryByRole('textbox',{name:/Primer nombre/})).toBeNull();
     await userEvent.type(screen.getByRole('textbox',{name:/Nombre de la institución/}),'Entidad sintética');await userEvent.selectOptions(screen.getByRole('combobox',{name:/Tipo de institución/}),'Organismo público');
     const captured=JSON.parse(screen.getByLabelText('Captura controlada').textContent!);expect(captured.personas).toEqual([]);expect(captured.instituciones[0].nombre).toBe('Entidad sintética');expect(captured.instituciones[0]).not.toHaveProperty('alias');
   });
   it('adulto relacionado mantiene parentesco propio y emite retiro al contenedor',async()=>{
     const remove=vi.fn();render(<Harness onRemove={remove} initial={{id:'relacionado-1',role:'ADULTO_RELACIONADO',detalles:{}}} />);await screen.findByRole('textbox',{name:/Primer nombre/});
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:'Relación con la comunicación'}),'Testigo');expect(screen.getByLabelText('Captura controlada').textContent).toContain('"relacion":"Testigo"');
+    await userEvent.selectOptions(screen.getByRole('combobox',{name:/^Relación con la comunicación/}),'Testigo');expect(screen.getByLabelText('Captura controlada').textContent).toContain('"relacion":"Testigo"');
     expect(screen.queryByRole('spinbutton')).toBeNull();await userEvent.click(screen.getByRole('button',{name:'Quitar'}));expect(remove).toHaveBeenCalledTimes(1);
   });
 });

@@ -3,10 +3,19 @@ import { comunas, regiones } from './territorio';
 
 export type FormValues = Readonly<Record<string, string>>;
 export type FormErrors = Record<string, string>;
-const labels: Record<string, string> = {
-  'nna-region': 'Región', 'nna-primary-method': '¿Cómo podemos contactarte?', 'nna-secondary-method': 'Otra forma de contacto',
-  'nna-story': 'Cuéntanos qué pasó o cómo podemos ayudarte',
-};
+/** Qué falta, dicho como instrucción. */
+function faltante(id: string): string {
+  if (id === 'nna-story') return 'Cuéntanos qué pasó o cómo podemos ayudarte.';
+  if (id === 'nna-region') return 'Elige la región donde vives.';
+  if (id === 'nna-primary-method') return 'Elige cómo podemos contactarte.';
+  if (id === 'nna-secondary-method') return 'Elige la otra forma de contacto.';
+  if (id.endsWith('-email')) return 'Escribe tu correo electrónico.';
+  if (id.endsWith('-celular')) return 'Escribe tu número de celular.';
+  if (id.endsWith('-other-network')) return 'Escribe qué red social usas.';
+  if (id.endsWith('-network')) return 'Elige la red social que usas.';
+  if (id.endsWith('-handle')) return 'Escribe tu usuario o el enlace de tu perfil.';
+  return 'Completa este campo.';
+}
 export function nnaRequired(values: FormValues): string[] {
   const required = ['nna-region', 'nna-primary-method'];
   for (const prefix of ['nna-primary', 'nna-secondary']) {
@@ -41,7 +50,7 @@ export function validateNna(values: FormValues, story: boolean): FormErrors {
   const errors: FormErrors = {};
   const clean = nnaValues(values);
   for (const id of [...nnaRequired(values), ...(story ? ['nna-story'] : [])]) {
-    if (!values[id]?.trim()) errors[id] = `Completa ${labels[id] || (id.endsWith('-email') ? 'Correo electrónico' : id.endsWith('-celular') ? 'Número de celular' : id.endsWith('-handle') ? 'Tu usuario o enlace de perfil' : 'este campo')}.`;
+    if (!values[id]?.trim()) errors[id] = faltante(id);
   }
   if (values['nna-region'] && !regiones[values['nna-region']]) errors['nna-region'] = 'Selecciona una región válida.';
   if (values['nna-commune'] && !(comunas[values['nna-region']] || []).includes(values['nna-commune'])) errors['nna-commune'] = 'Selecciona una comuna de la región indicada.';

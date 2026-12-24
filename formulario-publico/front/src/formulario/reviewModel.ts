@@ -1,4 +1,4 @@
-import {fileSize} from '../ui/AttachmentStatus';
+import {fileSize} from '../ui/archivos';
 import type {IdentityView} from './api';
 import {groupIndexes,groupFields} from './adultRules';
 import type {InstitutionReference,PersonReference} from './adultRules';

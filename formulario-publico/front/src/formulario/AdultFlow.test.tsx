@@ -1,142 +1,87 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError } from '../api';
-import { getPerson, identifyPerson, identifyForeignPerson, declarePerson, resetPerson } from './api';
-import type { IdentityView, Journey } from './api';
-import { AdultFlow } from './AdultFlow';
-import type { AttachmentPort } from './NnaFlow';
-vi.mock('./api',()=>({getPerson:vi.fn(),identifyPerson:vi.fn(),identifyForeignPerson:vi.fn(),declarePerson:vi.fn(),resetPerson:vi.fn()}));
-const journey:Journey={id:'adulto-sintetico',tipo:'ADULTO_DECLARADO',avisoVersion:'ADULTO_LAB_1',aceptaCanal:true,estado:'BORRADOR',venceEn:'2026-10-25T00:00:00Z'};
-let authenticated:boolean;const stored=new Map<string,IdentityView>();
-const byId=(id:string)=>document.getElementById(id)!;
-beforeEach(()=>{
-  authenticated=false;stored.clear();vi.resetAllMocks();
-  HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
-  vi.mocked(getPerson).mockImplementation(async(_j,p)=>{if(!stored.has(p))throw new ApiError(404);return stored.get(p)!;});
-  vi.mocked(identifyPerson).mockImplementation(async(_j,p,role,run)=>{
-    const cu=role==='PRESENTADOR'&&authenticated;const fields:IdentityView['camposFaltantes']=cu?['fechaNacimiento','sexo']:role==='AFECTADO_NNA'?['primerNombre','segundoNombre','primerApellido','segundoApellido','edad']:role==='PRESENTADOR'?['primerNombre','segundoNombre','primerApellido','segundoApellido','fechaNacimiento','sexo']:['primerNombre','segundoNombre','primerApellido','segundoApellido'];
-    const v:IdentityView={personaId:p,estado:'REVISADO',autenticada:cu,runInformado:cu||!!run,camposFaltantes:fields,camposObligatorios:role==='PRESENTADOR'&&!cu?['primerNombre','primerApellido']:[],valoresDeclarados:{},mensaje:'Completa los datos solicitados.'};stored.set(p,v);return v;
-  });
-  vi.mocked(identifyForeignPerson).mockImplementation(async()=>{
-    const v:IdentityView={personaId:'presentador-adulto',estado:'REVISADO',autenticada:false,runInformado:false,camposFaltantes:['primerNombre','primerApellido','nacionalidad','tipoDocumento','numeroDocumento'],camposObligatorios:['primerNombre','primerApellido','nacionalidad','tipoDocumento','numeroDocumento'],valoresDeclarados:{},mensaje:'Identificación declarada.'};stored.set(v.personaId,v);return v;
-  });
-  vi.mocked(declarePerson).mockImplementation(async(_j,p,values)=>{const v={...stored.get(p)!,valoresDeclarados:values};stored.set(p,v);return v;});
-  vi.mocked(resetPerson).mockImplementation(async(_j,p)=>{stored.delete(p);});
-});
-function mount(full=false,port?:AttachmentPort,cu=false){
-  authenticated=cu;const review=vi.fn().mockResolvedValue(undefined),step=vi.fn();const files=port||{replace:vi.fn().mockResolvedValue([]),clear:vi.fn().mockResolvedValue(undefined)};
-  render(<AdultFlow journey={{...journey,tipo:cu?'ADULTO_CU':'ADULTO_DECLARADO'}} session={cu?{authenticated:true,identity:{run:'12345678-5',nombres:'NOMBRE CU',apellidos:'APELLIDO CU',nombresComponentes:['NOMBRE','CU'],apellidosComponentes:['APELLIDO','CU']},environment:'SANDBOX',loginAvailable:true}:null} full={full} filePort={files} onStep={step} onReview={review} />);return {review,step,files};
-}
-async function identity(cu=false){
-  if(cu){await screen.findByRole('region',{name:'Datos verificados con ClaveÚnica'});await waitFor(()=>expect(document.querySelector('#manual-status.is-busy')).toBeNull());return;}
-  await userEvent.type(screen.getByRole('textbox',{name:/^RUN/}),'12345678');await userEvent.type(screen.getByRole('textbox',{name:'Dígito verificador del RUN'}),'5');await userEvent.click(screen.getByRole('button',{name:'Revisar RUN'}));
-  await userEvent.type(await screen.findByRole('textbox',{name:/^Primer nombre/}),'NOMBRE');await userEvent.type(screen.getByRole('textbox',{name:/^Primer apellido/}),'APELLIDO');
-}
-async function reason(value:string,topic='general'){
-  await userEvent.click(screen.getByRole('button',{name:'Continuar'}));await waitFor(()=>expect(byId('motivo').closest('section')?.hidden).toBe(false));await waitFor(()=>expect((byId('motivo') as HTMLSelectElement).disabled).toBe(false));await userEvent.selectOptions(byId('motivo'),value);
-  if(value==='consulta'){
-    const dialog=await screen.findByRole('dialog');await userEvent.click(within(dialog).getByRole('checkbox',{name:/Leí esta orientación/}));await userEvent.click(within(dialog).getByRole('button',{name:'Entendido, continuar'}));await userEvent.selectOptions(byId('tema'),topic);
-  }
-}
-async function last(){await userEvent.click(screen.getByRole('button',{name:'Continuar'}));await screen.findByRole('heading',{name:'Cuéntanos sobre tu comunicación'});await waitFor(()=>expect(byId('formulario').getAttribute('aria-busy')).toBe('false'));}
-describe('Recorridos adultos trasladados del mockup',()=>{
-  it('sin CU completa consulta general y prepara captura con identidad declarada persistida',async()=>{
-    const {review}=mount();await identity();await reason('consulta');await last();await userEvent.type(byId('consulta-general-detalle'),'Consulta sintética');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));
-    await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][0]).toEqual({campos:{motivo:'consulta',tema:'general','consulta-confirmada':'true','consulta-general-detalle':'Consulta sintética','adult-region':'13'},personas:[],instituciones:[],adjuntos:[]});expect(review.mock.calls[0][1].autenticada).toBe(false);
-    expect(screen.queryByText(/Cargar datos de demostración/)).toBeNull();expect(screen.queryByText(/Resultado SRCeI.*simulado/)).toBeNull();
-  });
-  it('CU conserva nombre de sesión de solo lectura y valida el otro perfil de entrevista',async()=>{
-    const {review}=mount(false,undefined,true);await identity(true);expect(screen.getByRole('region',{name:'Datos verificados con ClaveÚnica'}).textContent).toContain('NOMBRE');expect(screen.queryByRole('textbox',{name:/^Primer nombre/})).toBeNull();await reason('consulta','entrevista');await last();
-    await userEvent.type(byId('entrevista-motivo'),'Entrevista sintética');await userEvent.selectOptions(byId('entrevista-rol'),'otro');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));
-    // La revisión fallida guarda identidad de forma asíncrona y después enfoca el resumen.
-    // No escribir mientras el formulario sigue deshabilitado ni competir con ese foco pendiente.
-    await within(byId('adult-errors')).findByText('Completa Otro perfil.');
-    await waitFor(()=>expect(byId('formulario').getAttribute('aria-busy')).toBe('false'));
-    await waitFor(()=>expect(document.activeElement).toBe(byId('adult-errors')));
-    expect(review).not.toHaveBeenCalled();
-    await userEvent.type(byId('entrevista-rol-otro'),'Perfil sintético');
-    expect((byId('entrevista-rol-otro') as HTMLInputElement).value).toBe('Perfil sintético');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][1].autenticada).toBe(true);expect(review.mock.calls[0][0].campos['entrevista-rol-otro']).toBe('Perfil sintético');
-  });
-  it('estadísticas se habilita solo tras revisar fuentes y orientación',async()=>{
-    const {review,step}=mount();await identity();await reason('consulta','estadisticas');await userEvent.click(screen.getByRole('button',{name:'Continuar'}));expect(step).not.toHaveBeenCalledWith(3);
-    await userEvent.click(screen.getByRole('checkbox',{name:/Ya revisé el material/}));await last();await userEvent.type(byId('stats-descripcion'),'Datos no publicados');await userEvent.type(byId('stats-periodo'),'2025');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][0].campos['stats-confirm']).toBe('true');expect(review.mock.calls[0][0].campos).not.toHaveProperty('relato');expect(screen.queryByRole('textbox',{name:/^Relato/})).toBeNull();
-  });
-  it('empleo muestra el canal oficial y no permite revisar una comunicación',async()=>{
-    const {review,step}=mount();await identity();await reason('consulta','empleo');expect(screen.getByRole('link',{name:/Ir a Empleos Públicos/}).getAttribute('href')).toBe('https://www.empleospublicos.cl/');await userEvent.click(screen.getByRole('button',{name:'Continuar'}));expect(step).not.toHaveBeenCalledWith(3);expect(review).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Revisar respuestas'})).toBeNull();
-  });
-  it('promoción exige organización cuando corresponde y conserva actividad, público y relato',async()=>{
-    const {review}=mount();await identity();await reason('promocion');await last();await userEvent.click(screen.getByRole('radio',{name:'Sí'}));await userEvent.selectOptions(byId('actividad'),'Taller');await userEvent.type(byId('publico'),'Adolescentes');await userEvent.type(byId('relato'),'Relato sintético');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.selectOptions(byId('promocion-commune'),'Santiago');
-    await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));expect(review).not.toHaveBeenCalled();await userEvent.selectOptions(byId('tipo-organizacion'),'ONG o fundación');await userEvent.type(byId('nombre-organizacion'),'Entidad sintética');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][0].campos['nombre-organizacion']).toBe('Entidad sintética');
-  });
-  it('vulneración captura NNA desconocido, adulto relacionado e institución sin inventar identidades',async()=>{
-    const {review}=mount();await identity();await reason('vulneracion');await last();await userEvent.click(byId('riesgo-no'));await userEvent.selectOptions(byId('relacion'),'testigo');await userEvent.type(byId('relato'),'Relato sintético');await userEvent.selectOptions(byId('adult-region'),'13');
-    await userEvent.click(screen.getByRole('checkbox',{name:/No conozco otros datos/}));await userEvent.click(screen.getByRole('button',{name:/Agregar persona adulta/}));await userEvent.selectOptions(byId('ra-relationship-1'),'Testigo');
-    await userEvent.click(byId('identifica-responsables'));await userEvent.selectOptions(byId('sb-kind-1'),'institucion');await userEvent.type(byId('sb-entity-1'),'Entidad sintética');
-    expect((byId('hechos-region') as HTMLSelectElement).required).toBe(true);
-    expect((byId('hechos-commune') as HTMLSelectElement).required).toBe(false);
-    expect(screen.queryByText('¿Cuándo ocurrió o ocurre la situación?')).toBeNull();
-    await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));
-    await within(byId('adult-errors')).findByText('Completa Región de los hechos.');
-    await waitFor(()=>expect(byId('formulario').getAttribute('aria-busy')).toBe('false'));
-    await waitFor(()=>expect(document.activeElement).toBe(byId('adult-errors')));
-    expect(review).not.toHaveBeenCalled();
-    await userEvent.selectOptions(byId('hechos-region'),'13');
-    await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));
-    const capture=review.mock.calls[0][0];expect(capture.campos).toMatchObject({'hechos-region':'13'});expect(capture.personas).toEqual([{personaId:'afectado-1',detalles:{datosDesconocidos:'true'}},{personaId:'relacionado-1',detalles:{relacion:'Testigo'}}]);expect(capture.instituciones[0].nombre).toBe('Entidad sintética');expect(capture.personas.some((p:{personaId:string})=>p.personaId.startsWith('senalado'))).toBe(false);
-  });
-  it('un archivo rechazado bloquea revisión y puede retirarse sin perder el formulario',async()=>{
-    const files={replace:vi.fn().mockRejectedValue(new ApiError(400)),clear:vi.fn().mockResolvedValue(undefined)};const {review}=mount(false,files);await identity();await reason('consulta');await last();await userEvent.type(byId('consulta-general-detalle'),'Consulta sintética');await userEvent.selectOptions(byId('adult-region'),'13');
-    await userEvent.upload(byId('adjuntos'),new File(['texto'],'respaldo.txt',{type:'text/plain'}));await screen.findAllByText(/No pudimos recibir estos archivos/);await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));expect(review).not.toHaveBeenCalled();await userEvent.click(screen.getByRole('button',{name:'Quitar archivos seleccionados'}));await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledTimes(1));expect(files.clear).toHaveBeenCalledTimes(1);
-  });
-  it('rechaza Word en la carga clásica antes de transferir y conserva el relato',async()=>{
-    const {files}=mount(true);await identity();await userEvent.selectOptions(byId('motivo'),'promocion');await userEvent.type(byId('relato'),'Relato que se conserva');
-    const input=byId('adjuntos') as HTMLInputElement;expect(input.accept.split(',')).not.toContain('.doc');expect(input.accept.split(',')).not.toContain('.docx');
-    for(const extension of ['doc','docx']){fireEvent.change(input,{target:{files:[new File(['fixture sintético'],'antecedente.'+extension)]}});await screen.findAllByText('Selecciona PDF, imágenes PNG, JPG o WebP, o TXT.');}
-    expect(files.replace).not.toHaveBeenCalled();expect((byId('relato') as HTMLTextAreaElement).value).toBe('Relato que se conserva');
-  });
-  it('en vista completa conserva una tarjeta si falla su retiro y la quita solo tras confirmar backend',async()=>{
-    mount(true);await identity();await userEvent.selectOptions(byId('motivo'),'vulneracion');await userEvent.click(screen.getByRole('button',{name:/Agregar persona adulta/}));
-    const card=await screen.findByRole('region',{name:'Persona adulta relacionada 1'});vi.mocked(resetPerson).mockRejectedValueOnce(new ApiError(503));
-    await userEvent.click(within(card).getByRole('button',{name:'Quitar'}));await screen.findByText(/No pudimos quitar esta persona/);expect(byId('relacionado-1')).toBeTruthy();
-    await userEvent.click(within(card).getByRole('button',{name:'Quitar'}));await waitFor(()=>expect(document.getElementById('relacionado-1')).toBeNull());expect(resetPerson).toHaveBeenLastCalledWith(journey.id,'relacionado-1');
-  });
-  it('permite corregir celular y correo y revisa la representación canónica',async()=>{
-    const {review}=mount();await identity();await reason('consulta');await last();await userEvent.type(byId('consulta-general-detalle'),'Consulta sintética');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.type(byId('telefono'),'12345678');await userEvent.type(byId('email'),'usuario@@correo.algo');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));expect(review).not.toHaveBeenCalled();await userEvent.clear(byId('email'));await userEvent.type(byId('email'),'Usuario+Alias@sub.correo.algo');await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledOnce());expect(review.mock.calls[0][0].campos).toMatchObject({telefono:'+56912345678',email:'Usuario+Alias@sub.correo.algo'});
-  });
+import { beforeEach, describe, expect, it } from 'vitest';
+import { respuesta, simularApi } from '../test/api';
+import { continuar, enEtapa, enRevision, listo, porId, pulsar, revisar } from '../test/pasos';
+import AdultPage from './AdultPage';
 
-  it.each(['grupal','mixta'] as const)('vulneración registra afectados en modalidad %s sin inventar integrantes',async mode=>{
-    const {review}=mount(true);await identity();await userEvent.selectOptions(byId('motivo'),'vulneracion');
-    await userEvent.click(screen.getByRole('radio',{name:mode==='grupal'?'Como grupo':'Personas y grupos'}));
-    await userEvent.type(byId('grupo-nna-1-nombre'),'Curso sintético');await userEvent.type(byId('grupo-nna-1-descripcion'),'Curso de establecimiento educativo de prueba, sin individualizar integrantes');
-    await userEvent.type(byId('grupo-nna-1-cantidad'),'25');
-    if(mode==='mixta')await userEvent.click(screen.getByRole('checkbox',{name:/No conozco otros datos/}));
-    await userEvent.click(byId('riesgo-no'));await userEvent.selectOptions(byId('relacion'),'docente');await userEvent.selectOptions(byId('hechos-region'),'13');await userEvent.type(byId('relato'),'Antecedentes sintéticos del grupo');await userEvent.selectOptions(byId('adult-region'),'13');
-    await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledOnce());
-    expect(byId('afectados-count').textContent).toBe(mode==='grupal'?'1 grupo':'1 NNA · 1 grupo');const c=review.mock.calls[0][0];expect(c.campos['grupo-nna-1-nombre']).toBe('Curso sintético');expect(c.personas).toHaveLength(mode==='grupal'?0:1);
-    expect(c.campos).not.toHaveProperty('momento');
-  });
-  it('preselecciona región de promoción y respeta una selección distinta',async()=>{
-    mount(true);await identity();await userEvent.selectOptions(byId('motivo'),'promocion');await userEvent.selectOptions(byId('adult-region'),'13');
-    expect((byId('promocion-region') as HTMLSelectElement).value).toBe('13');
-    expect((byId('promocion-commune') as HTMLSelectElement).required).toBe(true);
-    await userEvent.selectOptions(byId('promocion-region'),'05');await userEvent.selectOptions(byId('adult-region'),'08');
-    expect((byId('promocion-region') as HTMLSelectElement).value).toBe('05');
-  });
-  it('persona extranjera sin RUN completa consulta con documento declarado y preferencias separadas',async()=>{
-    const {review}=mount();await userEvent.click(screen.getByRole('radio',{name:/extranjera sin RUN/}));
-    await userEvent.type(await screen.findByRole('textbox',{name:/^Primer nombre/}),'NOMBRE');
-    await userEvent.type(screen.getByRole('textbox',{name:/^Primer apellido/}),'APELLIDO');
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:/^Nacionalidad/}),'Perú');
-    await userEvent.selectOptions(screen.getByRole('combobox',{name:/^Tipo de documento/}),'PASAPORTE');
-    await userEvent.type(screen.getByRole('textbox',{name:/^Número del documento/}),'AB/123-X');
-    await userEvent.type(byId('adult-preferred'),'PREFERIDO');await userEvent.selectOptions(byId('adult-treatment'),'elle');
-    expect(screen.queryByRole('textbox',{name:/^RUN/})).toBeNull();
-    await reason('consulta');await last();await userEvent.type(byId('consulta-general-detalle'),'Consulta sintética');await userEvent.selectOptions(byId('adult-region'),'13');await userEvent.type(byId('email'),'x@x.x');
-    await userEvent.click(screen.getByRole('button',{name:'Revisar respuestas'}));await waitFor(()=>expect(review).toHaveBeenCalledOnce());
-    expect(review.mock.calls[0][1]).toMatchObject({autenticada:false,runInformado:false,valoresDeclarados:{tipoDocumento:'PASAPORTE',numeroDocumento:'AB/123-X',primerNombre:'NOMBRE',nacionalidad:'Perú'}});
-    expect(review.mock.calls[0][0].campos).toMatchObject({'adult-preferred':'PREFERIDO','adult-treatment':'elle',email:'x@x.x'});
-    expect(identifyPerson).not.toHaveBeenCalled();expect(identifyForeignPerson).toHaveBeenCalledOnce();
-  });
+let api: ReturnType<typeof simularApi>;
+beforeEach(() => { api = simularApi({ existe: true, tipo: 'ADULTO_DECLARADO' }); });
+interface Enviada { campos: Record<string, string>; personas: { personaId: string; detalles: Record<string, string> }[]; instituciones: { nombre: string }[]; adjuntos: string[] }
+const enviada = () => api.envios[0].body as Enviada;
+async function abrir(cu = false) { if (cu) Object.assign(api.estado, { cu: true, tipo: 'ADULTO_CU' }); render(<AdultPage />); await enEtapa('¿En qué podemos ayudarte?'); }
+async function consulta(tema: string) {
+  await userEvent.click(porId('motivo-consulta')); await userEvent.click(porId(`tema-${tema}`)); if (tema !== 'empleo') await userEvent.click(porId('consulta-confirmada'));
+}
+async function identificar() {
+  await userEvent.type(porId('adult-run'), '12345678'); await userEvent.type(porId('adult-run-dv'), '5'); await userEvent.click(porId('verify-manual'));
+  await waitFor(() => expect(porId('adult-names')).toBeTruthy()); await userEvent.type(porId('adult-names'), 'NOMBRE'); await userEvent.type(porId('adult-first'), 'APELLIDO'); await userEvent.selectOptions(porId('adult-region'), '13');
+}
+async function enviar() { await revisar(); await userEvent.click(await enRevision()); await waitFor(() => expect(api.envios).toHaveLength(1)); }
+const faltantes = async () => { const resumen = await screen.findByRole('alert'); await waitFor(() => expect(document.activeElement).toBe(resumen)); return within(resumen).getAllByRole('link').map(a => a.textContent); };
 
+describe('Recorridos adultos', () => {
+  it('consulta general: tres etapas y captura con identidad declarada', async () => {
+    await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); expect(screen.getByText('Paso 2 de 4')).toBeTruthy(); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar();
+    await enEtapa('Tus datos'); await identificar(); await enviar();
+    expect(enviada()).toEqual({ campos: { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'Consulta sintética', 'adult-region': '13' }, personas: [], instituciones: [], adjuntos: [] });
+  });
+  it('exige confirmar la orientación antes de avanzar', async () => {
+    await abrir(); await userEvent.click(porId('motivo-consulta')); await userEvent.click(porId('tema-general')); await continuar(); expect(await faltantes()).toEqual(['Revisa y confirma la orientación antes de continuar.']);
+  });
+  it('CU muestra la identidad de la sesión solo para lectura y valida el otro perfil de entrevista', async () => {
+    await abrir(true); await consulta('entrevista'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('entrevista-motivo'), 'Entrevista sintética'); await userEvent.selectOptions(porId('entrevista-rol'), 'otro'); await continuar();
+    expect(await faltantes()).toEqual(['Escribe desde qué otro ámbito la solicitas.']); await userEvent.type(porId('entrevista-rol-otro'), 'Perfil sintético'); await continuar(); await enEtapa('Tus datos');
+    expect(screen.getByRole('region', { name: 'Datos verificados con ClaveÚnica' }).textContent).toContain('NOMBRE'); expect(screen.queryByRole('textbox', { name: /^Primer nombre/ })).toBeNull(); expect(screen.queryByRole('textbox', { name: /^RUN/ })).toBeNull();
+    await userEvent.selectOptions(porId('adult-region'), '13'); await enviar(); expect(enviada().campos['entrevista-rol-otro']).toBe('Perfil sintético'); expect(JSON.stringify(enviada())).not.toContain('NOMBRE');
+  });
+  it('estadísticas se habilita solo tras revisar fuentes y orientación, y no pide relato', async () => {
+    await abrir(); await consulta('estadisticas'); await continuar(); expect(await faltantes()).toEqual(['Confirma que revisaste el material disponible.']);
+    await userEvent.click(porId('stats-confirm')); await continuar(); await enEtapa('Cuéntanos qué necesitas'); expect(porId('relato')).toBeNull(); await userEvent.type(porId('stats-descripcion'), 'Datos no publicados'); await userEvent.type(porId('stats-periodo'), '2025'); await continuar();
+    await enEtapa('Tus datos'); await identificar(); await enviar(); expect(enviada().campos).toMatchObject({ 'stats-confirm': 'true', 'stats-periodo': '2025' }); expect(enviada().campos).not.toHaveProperty('relato');
+  });
+  it('empleo muestra el canal oficial y no permite continuar', async () => {
+    await abrir(); await consulta('empleo'); expect(screen.getByRole('link', { name: /Ir a Empleos Públicos/ }).getAttribute('href')).toBe('https://www.empleospublicos.cl/'); expect((screen.getByRole('button', { name: 'Continuar' }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(porId('tema-general')); expect((screen.getByRole('button', { name: 'Continuar' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it('promoción exige la organización cuando corresponde', async () => {
+    await abrir(); await userEvent.click(porId('motivo-promocion')); await continuar(); await enEtapa('Cuéntanos sobre la actividad'); await userEvent.selectOptions(porId('actividad'), 'Taller'); await userEvent.type(porId('publico'), 'Adolescentes'); await userEvent.type(porId('relato'), 'Relato sintético');
+    await userEvent.click(porId('organizacion-si')); await userEvent.selectOptions(porId('promocion-region'), '13'); await userEvent.selectOptions(porId('promocion-commune'), 'Santiago'); await continuar(); expect(await faltantes()).toEqual(['Elige el tipo de entidad.', 'Escribe el nombre de la organización.']);
+    await userEvent.selectOptions(porId('tipo-organizacion'), 'ONG o fundación'); await userEvent.type(porId('nombre-organizacion'), 'Entidad sintética'); await continuar(); await enEtapa('Tus datos'); await identificar(); expect(porId<HTMLSelectElement>('promocion-region').value).toBe('13'); await enviar(); expect(enviada().campos['nombre-organizacion']).toBe('Entidad sintética');
+  });
+  it('sugiere para la actividad la región de residencia y respeta una distinta', async () => {
+    await abrir(); await pulsar('Ver todas las preguntas juntas'); await userEvent.selectOptions(porId('adult-region'), '13'); await userEvent.click(porId('motivo-promocion')); const actividad = porId<HTMLSelectElement>('promocion-region'); expect(actividad.value).toBe('13');
+    await userEvent.selectOptions(actividad, '05'); await userEvent.selectOptions(porId('adult-region'), '08'); expect(actividad.value).toBe('05');
+  });
+  it('vulneración captura a un NNA desconocido, un adulto relacionado y una institución sin inventar identidades', async () => {
+    await abrir(); await userEvent.click(porId('motivo-vulneracion')); await continuar(); await enEtapa('Cuéntanos qué está pasando'); expect(screen.getByText('Paso 2 de 5')).toBeTruthy(); await userEvent.click(porId('riesgo-si')); expect(screen.getAllByRole('link', { name: '133' })[0].getAttribute('href')).toBe('tel:133');
+    await userEvent.click(porId('riesgo-no')); await userEvent.selectOptions(porId('relacion'), 'testigo'); await userEvent.type(porId('relato'), 'Relato sintético'); expect(porId<HTMLSelectElement>('hechos-region').required).toBe(true); expect(porId<HTMLSelectElement>('hechos-commune').required).toBe(false);
+    await continuar(); expect(await faltantes()).toEqual(['Elige la región donde ocurren los hechos.']); await userEvent.selectOptions(porId('hechos-region'), '13'); await continuar();
+    await enEtapa('¿Quiénes están involucrados?'); await screen.findByRole('textbox', { name: /^Primer nombre/ }); await continuar(); expect((await faltantes())[0]).toContain('Indica algún antecedente del NNA'); await userEvent.click(screen.getByRole('checkbox', { name: /No conozco otros datos/ }));
+    await pulsar('Agregar persona adulta'); await userEvent.selectOptions(porId('ra-relationship-1'), 'Testigo'); await userEvent.click(porId('identifica-responsables')); await userEvent.click(porId('sb-kind-1-institucion')); await userEvent.type(porId('sb-entity-1'), 'Entidad sintética'); await listo(); await continuar();
+    await enEtapa('Tus datos'); await identificar(); await enviar(); expect(enviada().campos).toMatchObject({ 'hechos-region': '13', riesgo: 'no' }); expect(enviada().personas).toEqual([{ personaId: 'afectado-1', detalles: { datosDesconocidos: 'true' } }, { personaId: 'relacionado-1', detalles: { relacion: 'Testigo' } }]);
+    expect(enviada().instituciones[0].nombre).toBe('Entidad sintética'); expect(enviada().personas.some(p => p.personaId.startsWith('senalado'))).toBe(false);
+  });
+  it.each(['grupal', 'mixta'] as const)('registra afectados en modalidad %s sin inventar integrantes', async modalidad => {
+    await abrir(); await userEvent.click(porId('motivo-vulneracion')); await pulsar('Ver todas las preguntas juntas'); await userEvent.click(porId(`afectados-modalidad-${modalidad}`)); await userEvent.type(porId('grupo-nna-1-nombre'), 'Curso sintético'); await userEvent.type(porId('grupo-nna-1-descripcion'), 'Curso de prueba, sin individualizar integrantes'); await userEvent.type(porId('grupo-nna-1-cantidad'), '25');
+    if (modalidad === 'mixta') await userEvent.click(screen.getByRole('checkbox', { name: /No conozco otros datos/ }));
+    await userEvent.click(porId('riesgo-no')); await userEvent.selectOptions(porId('relacion'), 'docente'); await userEvent.selectOptions(porId('hechos-region'), '13'); await userEvent.type(porId('relato'), 'Antecedentes sintéticos del grupo'); await identificar(); await enviar();
+    expect(enviada().campos).toMatchObject({ 'grupo-nna-1-nombre': 'Curso sintético', 'grupo-nna-1-cantidad': '25', 'afectados-modalidad': modalidad }); expect(enviada().personas).toHaveLength(modalidad === 'grupal' ? 0 : 1);
+  });
+  it('conserva una tarjeta si falla su retiro y la quita solo tras confirmar el servidor', async () => {
+    await abrir(); await userEvent.click(porId('motivo-vulneracion')); await pulsar('Ver todas las preguntas juntas'); await pulsar('Agregar persona adulta'); const tarjeta = await screen.findByRole('region', { name: 'Persona adulta relacionada 1' });
+    api.estado.antes = async (path, method) => method === 'DELETE' && path.includes('relacionado-1') ? respuesta({}, 503) : null; await userEvent.click(within(tarjeta).getByRole('button', { name: 'Quitar' })); await screen.findByText(/No pudimos quitar esta persona/); expect(porId('relacionado-1')).toBeTruthy();
+    api.estado.antes = async () => null; await userEvent.click(within(tarjeta).getByRole('button', { name: 'Quitar' })); await waitFor(() => expect(porId('relacionado-1')).toBeNull()); expect(api.solicitudes.some(s => s.method === 'DELETE' && s.path.endsWith('/personas/relacionado-1/identificacion'))).toBe(true);
+  });
+  it('permite corregir el correo y envía la representación canónica de los contactos', async () => {
+    await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar(); await enEtapa('Tus datos'); await identificar(); await userEvent.type(porId('telefono'), '12345678'); await userEvent.type(porId('email'), 'usuario@@correo.algo');
+    await revisar(); expect(await screen.findByRole('link', { name: 'Revisa el formato del correo electrónico.' })).toBeTruthy(); await listo(); await userEvent.clear(porId('email')); await userEvent.type(porId('email'), 'Usuario+Alias@sub.correo.algo'); await enviar(); expect(enviada().campos).toMatchObject({ telefono: '+56912345678', email: 'Usuario+Alias@sub.correo.algo' });
+  });
+  it('persona extranjera sin RUN completa su documento declarado y preferencias separadas', async () => {
+    await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar(); await enEtapa('Tus datos'); await userEvent.click(screen.getByRole('radio', { name: /extranjera sin RUN/ }));
+    await userEvent.type(await screen.findByRole('textbox', { name: /^Primer nombre/ }), 'NOMBRE'); await userEvent.type(screen.getByRole('textbox', { name: /^Primer apellido/ }), 'APELLIDO'); await userEvent.type(screen.getByRole('combobox', { name: /^Nacionalidad/ }), 'perú'); await userEvent.click(screen.getByRole('option', { name: 'Perú' }));
+    await userEvent.selectOptions(porId('adult-document-kind'), 'PASAPORTE'); await userEvent.type(porId('adult-document-number'), 'AB/123-X'); await userEvent.type(porId('adult-preferred'), 'PREFERIDO'); await userEvent.selectOptions(porId('adult-treatment'), 'elle'); await userEvent.selectOptions(porId('adult-region'), '13');
+    expect(screen.queryByRole('textbox', { name: /^RUN/ })).toBeNull(); await enviar(); expect(api.personas.get('presentador-adulto')).toMatchObject({ autenticada: false, runInformado: false, valoresDeclarados: { tipoDocumento: 'PASAPORTE', numeroDocumento: 'AB/123-X', primerNombre: 'NOMBRE', nacionalidad: 'Perú' } });
+    expect(enviada().campos).toMatchObject({ 'adult-preferred': 'PREFERIDO', 'adult-treatment': 'elle' }); expect(api.posts(/personas\/presentador-adulto\/identificacion$/)).toHaveLength(0);
+  });
 });

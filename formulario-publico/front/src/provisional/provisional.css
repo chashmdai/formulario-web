@@ -1,0 +1,7 @@
+/* Ingreso provisional v1 (laboratorio): solo lo necesario para que se lea con el sistema visual vigente. */
+.provisional { display: grid; gap: 32px; max-width: calc(780px + 2 * var(--lateral)); padding-top: 32px; }
+.provisional h1 { font-size: clamp(2rem, 5vw, 3rem); } .provisional h2 { font-size: 1.5rem; } .provisional p { margin-block: 10px; }
+.provisional .notice { padding: 16px 20px; border-radius: var(--radio); background: var(--aviso-fondo); color: var(--aviso-tinta); } .provisional .error { background: var(--error-fondo); color: var(--error); }
+.provisional .identity-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-block: 16px; }
+.provisional label { display: block; font-weight: 600; } .provisional :is(input:not([type=checkbox]), textarea) { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; border: 1.5px solid var(--borde); border-radius: var(--radio); background: var(--papel); }
+.provisional .message { white-space: pre-wrap; overflow-wrap: anywhere; }

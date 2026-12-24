@@ -1,0 +1,7 @@
+/* Botón oficial de ClaveÚnica: valores de la guía de Gobierno Digital. No modificar ni heredar estilos del sitio. */
+@import '@fontsource/roboto/latin-700.css';
+.btn-cu { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 8px 14px; min-height: calc(2rem + 16px); line-height: 2rem; font-family: Roboto, sans-serif; font-size: 1rem; font-weight: 700; color: #fff; background: #0f69c4; text-decoration: none; border: 0; border-radius: 0; white-space: nowrap; }
+.btn-cu img { width: 24px; height: 24px; flex-shrink: 0; }
+.btn-cu:hover { background: #0b4e91; color: #fff; }
+.btn-cu:active { background: #07305a; color: #fff; }
+.btn-cu:focus { background: #0b4e91; outline: 4px solid #ffbe5c; outline-offset: 0; box-shadow: none; border-radius: 0; color: #fff; }

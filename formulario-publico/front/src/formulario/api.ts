@@ -26,7 +26,6 @@ async function mutation<T>(url: string, method: 'POST' | 'DELETE', body?: unknow
 }
 export const startJourney = (tipo: JourneyKind, avisoVersion: string, aceptaCanalDigital: boolean) =>
   mutation<Journey>(`${root}/recorridos`, 'POST', {tipo, avisoVersion, aceptaCanalDigital});
-export const cancelJourney = (id: string) => mutation<void>(`${root}/recorridos/${encodeURIComponent(id)}`, 'DELETE');
 export const resetPerson = (journey: string, person: string) => mutation<void>(`${path(journey, person)}/identificacion`, 'DELETE');
 /** Rechaza una proyección ampliada accidentalmente con atributos internos del Registro Civil. */
 export function publicView(value: unknown): IdentityView {

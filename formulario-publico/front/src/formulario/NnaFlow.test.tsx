@@ -1,104 +1,92 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NnaFlow } from './NnaFlow';
-import type { AttachmentPort } from './NnaFlow';
-import type { IdentityView, Journey } from './api';
-import { ApiError } from '../api';
-import { declarePerson, getPerson, identifyPerson, resetPerson } from './api';
-vi.mock('./api', () => ({getPerson: vi.fn(), identifyPerson: vi.fn(), declarePerson: vi.fn(), resetPerson: vi.fn()}));
-const journey: Journey = {id: 'nna-sintetico', tipo: 'NNA', avisoVersion: 'NNA_LAB_1', aceptaCanal: false, estado: 'BORRADOR', venceEn: '2026-10-24T00:00:00Z'};
-const view = (): IdentityView => ({personaId: 'presentador-nna', estado: 'REVISADO', autenticada: false, runInformado: false,
-  camposFaltantes: ['primerNombre','segundoNombre','primerApellido','segundoApellido','edad'], camposObligatorios: ['primerNombre','primerApellido'], valoresDeclarados: {}, mensaje: 'Completa los datos solicitados.'});
-beforeEach(() => {
-  vi.resetAllMocks();vi.mocked(getPerson).mockRejectedValue(new ApiError(404));vi.mocked(identifyPerson).mockResolvedValue(view());vi.mocked(resetPerson).mockResolvedValue(undefined);
-  vi.mocked(declarePerson).mockImplementation(async (_j, _p, values) => ({...view(), valoresDeclarados: values}));
+import { beforeEach, describe, expect, it } from 'vitest';
+import { continuar, enEtapa, enRevision, escribirNombre, porId, pulsar, revisar } from '../test/pasos';
+import { simularApi } from '../test/api';
+import NnaPage from './NnaPage';
+
+let api: ReturnType<typeof simularApi>;
+beforeEach(() => { api = simularApi(); });
+const relato = () => screen.getByRole('textbox', { name: /^Cuéntanos qué pasó/ }) as HTMLTextAreaElement;
+const enviado = () => api.envios[0].body as { campos: Record<string, string>; adjuntos: string[] };
+async function hastaContacto() {
+  render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato sintético.');
+  await continuar(); await enEtapa('Cuéntanos sobre ti'); await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13');
+  await continuar(); await enEtapa('¿Cómo podemos contactarte?');
+}
+async function enviar() { await revisar(); await userEvent.click(await enRevision()); await waitFor(() => expect(api.envios).toHaveLength(1)); }
+
+describe('Recorrido para niños, niñas y adolescentes', () => {
+  it('parte por lo que quieren contar y envía solo los mínimos, sin RUN ni ClaveÚnica y con contacto no seguro', async () => {
+    await hastaContacto(); expect(screen.getByText('Paso 3 de 4')).toBeTruthy();
+    await userEvent.click(porId('nna-primary-method-unsafe')); expect(screen.getByText(/podría no ser posible contactarte/)).toBeTruthy(); await enviar();
+    expect(enviado()).toEqual({ campos: { 'nna-region': '13', 'nna-primary-method': 'unsafe', 'nna-story': 'Relato sintético.' }, personas: [], instituciones: [], adjuntos: [] });
+    expect(api.posts(/identificacion$/).map(s => s.body)).toEqual([{ rol: 'PRESENTADOR' }]);
+  });
+  it('sin relato no avanza: explica qué falta, lo enlaza con el campo y corregirlo no quita el foco', async () => {
+    render(<NnaPage />); await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }); await continuar();
+    const resumen = await screen.findByRole('alert'); await waitFor(() => expect(document.activeElement).toBe(resumen)); expect(screen.getByText('Paso 1 de 4')).toBeTruthy();
+    await userEvent.click(within(resumen).getByRole('link', { name: 'Cuéntanos qué pasó o cómo podemos ayudarte.' })); await waitFor(() => expect(document.activeElement).toBe(relato()));
+    await userEvent.type(relato(), 'Ya'); expect(screen.queryByRole('alert')).toBeNull(); expect(document.activeElement).toBe(relato()); expect(relato().value).toBe('Ya');
+  });
+  it('reúne en un solo resumen lo que falta de la identificación y de la región', async () => {
+    render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato'); await continuar(); await enEtapa('Cuéntanos sobre ti');
+    expect(screen.getByText(/Necesitamos tu primer nombre, tu primer apellido y tu región/)).toBeTruthy(); await screen.findByRole('textbox', { name: /^Primer nombre/ }); await continuar();
+    const resumen = await screen.findByRole('alert'); expect(within(resumen).getAllByRole('link').map(a => a.textContent)).toEqual(['Escribe tu primer nombre.', 'Escribe tu primer apellido.', 'Elige la región donde vives.']);
+    expect(api.posts(/declaracion$/)).toHaveLength(0); expect(screen.getByText('Paso 2 de 4')).toBeTruthy();
+  });
+  it('la comuna es opcional, depende de la región y se limpia al cambiarla', async () => {
+    render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato'); await continuar(); await enEtapa('Cuéntanos sobre ti');
+    const comuna = porId<HTMLSelectElement>('nna-commune'); expect(comuna.disabled).toBe(true); await userEvent.selectOptions(porId('nna-region'), '13');
+    await userEvent.selectOptions(comuna, 'Santiago'); expect(comuna.value).toBe('Santiago'); await userEvent.selectOptions(porId('nna-region'), '15'); expect(comuna.value).toBe('');
+    expect(screen.queryByRole('option', { name: 'Santiago' })).toBeNull(); expect(screen.getByRole('option', { name: 'Arica' })).toBeTruthy();
+  });
+  it('pregunta solo por el canal elegido y no envía datos de canales descartados', async () => {
+    await hastaContacto(); await userEvent.click(porId('nna-primary-method-email')); await userEvent.type(porId('nna-primary-email'), 'nna@example.invalid');
+    await userEvent.click(porId('nna-primary-method-unsafe')); expect(porId('nna-primary-email')).toBeNull(); await enviar(); expect(enviado().campos).not.toHaveProperty('nna-primary-email');
+  });
+  it('normaliza el celular y el segundo canal, y valida la red social condicional', async () => {
+    await hastaContacto(); await userEvent.click(porId('nna-primary-method-celular')); await userEvent.type(porId('nna-primary-celular'), '12345678');
+    await userEvent.click(porId('nna-extra-contact')); await userEvent.click(porId('nna-secondary-method-social')); await userEvent.selectOptions(porId('nna-secondary-network'), 'otra'); await revisar();
+    const resumen = await screen.findByRole('alert'); expect(within(resumen).getAllByRole('link').map(a => a.textContent)).toEqual(['Escribe tu usuario o el enlace de tu perfil.', 'Escribe qué red social usas.']);
+    await userEvent.type(porId('nna-secondary-other-network'), 'Red de prueba'); await userEvent.type(porId('nna-secondary-handle'), '@persona-sintetica'); await enviar();
+    expect(enviado().campos).toMatchObject({ 'nna-primary-celular': '+56912345678', 'nna-secondary-other-network': 'Red de prueba', 'nna-secondary-handle': '@persona-sintetica' });
+  });
+  it('«Atrás» del navegador vuelve una etapa y conserva lo escrito', async () => {
+    await hastaContacto(); act(() => window.history.back()); await enEtapa('Cuéntanos sobre ti'); expect((screen.getByRole('textbox', { name: /^Primer nombre/ }) as HTMLInputElement).value).toBe('NOMBRE');
+    act(() => window.history.back()); await enEtapa('¿Qué quieres contarnos?'); expect(relato().value).toBe('Relato sintético.');
+  });
+  it('desde la revisión se corrige una sección y el resumen se rehace: nunca se envía la versión anterior', async () => {
+    await hastaContacto(); await userEvent.click(porId('nna-primary-method-unsafe')); await revisar(); await enRevision();
+    await pulsar('Cambiar relato'); await enEtapa('¿Qué quieres contarnos?'); await userEvent.clear(relato()); await userEvent.type(relato(), 'Relato corregido.');
+    act(() => window.history.forward()); await new Promise(r => setTimeout(r, 30)); expect(screen.queryByRole('button', { name: 'Enviar comunicación' })).toBeNull();
+    await revisar(); expect(await screen.findByText('Relato corregido.', { selector: 'dd' })).toBeTruthy(); await userEvent.click(await enRevision());
+    await waitFor(() => expect(api.envios).toHaveLength(1)); expect(enviado().campos['nna-story']).toBe('Relato corregido.');
+  });
+  it('todas las preguntas juntas: mismas respuestas, sin navegación entre etapas', async () => {
+    render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato sintético.'); await pulsar('Ver todas las preguntas juntas');
+    await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13'); await userEvent.click(porId('nna-primary-method-unsafe')); expect(screen.queryByRole('button', { name: 'Continuar' })).toBeNull();
+    expect(relato().value).toBe('Relato sintético.'); await enviar(); expect(enviado().campos['nna-story']).toBe('Relato sintético.');
+  });
 });
-afterEach(() => cleanup());
-function mount(full = false, files?: AttachmentPort) {
-  const review = vi.fn().mockResolvedValue(undefined), step = vi.fn();
-  const port = files || {replace: vi.fn().mockResolvedValue([]), clear: vi.fn().mockResolvedValue(undefined)};
-  render(<NnaFlow journey={journey} session={null} full={full} filePort={port} onReview={review} onStep={step} />);
-  return {review, step, port};
-}
-async function identity() {
-  await userEvent.type(await screen.findByRole('textbox', {name: /^Primer nombre/}), 'NOMBRE');
-  await userEvent.type(screen.getByRole('textbox', {name: /^Primer apellido/}), 'APELLIDO');
-}
-async function minimal() {
-  await identity();await userEvent.selectOptions(screen.getByRole('combobox', {name: /^Región/}), '13');
-  await userEvent.selectOptions(screen.getByRole('combobox', {name: /¿Cómo podemos contactarte/}), 'unsafe');
-}
-describe('Recorrido NNA del mockup', () => {
-  it('sin RUN ni CU completa dos pasos, conserva mínimos y admite contacto no seguro', async () => {
-    const {review, step} = mount();await minimal();
-    expect(identifyPerson).toHaveBeenCalledWith(journey.id, 'presentador-nna', 'PRESENTADOR');
-    await userEvent.click(screen.getByRole('button', {name: 'Continuar'}));
-    expect(await screen.findByRole('heading', {name: '¿Qué quieres contarnos?'})).toBeTruthy();
-    expect(step).toHaveBeenCalledWith(2);
-    await userEvent.type(screen.getByRole('textbox', {name: /^Cuéntanos qué pasó/}), 'Relato sintético para revisar.');
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));
-    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
-    expect(review.mock.calls[0][0]).toEqual({'nna-region': '13', 'nna-primary-method': 'unsafe', 'nna-story': 'Relato sintético para revisar.'});
-    expect(review.mock.calls[0][1].autenticada).toBe(false);expect(review.mock.calls[0][2]).toEqual([]);
-  });
-  it('no avanza si falta región y explica los mínimos de identificación', async () => {
-    const {review, step} = mount();await identity();
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /¿Cómo podemos contactarte/}), 'unsafe');
-    await userEvent.click(screen.getByRole('button', {name: 'Continuar'}));
-    expect(screen.getAllByText('Completa Región.').length).toBeGreaterThan(0);expect(step).not.toHaveBeenCalled();expect(review).not.toHaveBeenCalled();
-    expect(screen.getByText(/necesitamos tu primer nombre, primer apellido y región/)).toBeTruthy();
-  });
-  it('la comuna es opcional, depende de región y se limpia al cambiarla', async () => {
-    mount();await identity();const commune = screen.getByRole('combobox', {name: /^Comuna/}) as HTMLSelectElement;
-    expect(commune.disabled).toBe(true);await userEvent.selectOptions(screen.getByRole('combobox', {name: /^Región/}), '13');
-    await userEvent.selectOptions(commune, 'Santiago');expect(commune.value).toBe('Santiago');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /^Región/}), '15');expect(commune.value).toBe('');
-    expect(screen.queryByRole('option', {name: 'Santiago'})).toBeNull();expect(screen.getByRole('option', {name: 'Arica'})).toBeTruthy();
-  });
-  it('pregunta solo por el canal elegido y excluye del resumen los datos de canales inactivos', async () => {
-    const {review} = mount(true);await identity();await userEvent.selectOptions(screen.getByRole('combobox', {name: /^Región/}), '13');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /¿Cómo podemos contactarte/}), 'email');
-    await userEvent.type(screen.getByRole('textbox', {name: 'Correo electrónico'}), 'nna@example.invalid');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /¿Cómo podemos contactarte/}), 'unsafe');
-    await userEvent.type(screen.getByRole('textbox', {name: /^Cuéntanos qué pasó/}), 'Relato sintético.');
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));
-    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][0]).not.toHaveProperty('nna-primary-email');
-    expect(screen.queryByRole('button', {name: 'Continuar'})).toBeNull();expect(screen.queryByRole('button', {name: 'Volver a mis datos'})).toBeNull();
-  });
-  it('contacto social alternativo valida campos condicionales y conserva canal secundario opcional', async () => {
-    const {review} = mount(true);await minimal();
-    await userEvent.click(screen.getByRole('checkbox', {name: /Quiero agregar otra forma/}));
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: 'Otra forma de contacto'}), 'social');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: '¿Qué red social utilizas?'}), 'otra');
-    await userEvent.type(screen.getByRole('textbox', {name: /^Cuéntanos qué pasó/}), 'Relato sintético.');
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));expect(review).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByRole('textbox', {name: '¿Cuál red social?'}), 'Red de prueba');
-    await userEvent.type(screen.getByRole('textbox', {name: 'Tu usuario o enlace de perfil'}), '@persona-sintetica');
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));
-    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][0]['nna-secondary-other-network']).toBe('Red de prueba');
+describe('Carga clásica de archivos', () => {
+  const archivo = (nombre: string) => new File(['contenido sintético'], nombre);
+  it('referencia únicamente los archivos confirmados por el servidor', async () => {
+    render(<NnaPage />); await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }); await userEvent.upload(porId('nna-files'), archivo('respaldo.txt')); expect(await screen.findByText('respaldo.txt')).toBeTruthy();
+    await userEvent.type(relato(), 'Relato'); await continuar(); await enEtapa('Cuéntanos sobre ti'); await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13'); await continuar(); await enEtapa(/contactarte/); await userEvent.click(porId('nna-primary-method-unsafe'));
+    await revisar(); expect(await screen.findByText(/respaldo.txt ·/, { selector: 'dd' })).toBeTruthy(); await userEvent.click(await enRevision()); await waitFor(() => expect(enviado().adjuntos).toEqual(['22222222-2222-4222-8222-222222222220']));
   });
   it('un archivo rechazado no se presenta como recibido ni permite revisar hasta retirarlo', async () => {
-    const port = {replace: vi.fn().mockRejectedValue(new Error('Rechazo controlado')), clear: vi.fn().mockResolvedValue(undefined)};
-    const {review} = mount(true, port);await minimal();await userEvent.type(screen.getByRole('textbox', {name: /^Cuéntanos qué pasó/}), 'Relato sintético.');
-    const input = document.getElementById('nna-files') as HTMLInputElement;
-    await userEvent.upload(input, new File(['contenido sintético'], 'prueba.pdf', {type: 'application/pdf'}));
-    expect((await screen.findAllByText('No pudimos recibir estos archivos. Revisa su formato o vuelve a intentarlo.')).length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));expect(review).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole('button', {name: 'Quitar archivos seleccionados'}));
-    await waitFor(() => expect(port.clear).toHaveBeenCalled());
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));
-    await waitFor(() => expect(review).toHaveBeenCalledTimes(1));expect(review.mock.calls[0][2]).toEqual([]);
+    await hastaContacto(); await userEvent.click(porId('nna-primary-method-unsafe')); api.estado.antes = async (path, method) => path.endsWith('/adjuntos') && method === 'POST' ? new Response('{}', { status: 400 }) : null;
+    await pulsar('Volver'); await enEtapa('Cuéntanos sobre ti'); await pulsar('Volver'); await enEtapa('¿Qué quieres contarnos?'); await userEvent.upload(porId('nna-files'), archivo('prueba.pdf'));
+    expect((await screen.findAllByText('No pudimos recibir estos archivos. Revisa su formato o vuelve a intentarlo.')).length).toBeGreaterThan(0); expect(screen.queryByText('prueba.pdf')).toBeNull();
+    await pulsar('Ver todas las preguntas juntas'); await revisar(); await waitFor(() => expect(document.activeElement?.id).toBe('resumen-errores')); expect(screen.queryByRole('button', { name: 'Enviar comunicación' })).toBeNull();
+    await pulsar('Quitar archivos seleccionados'); await waitFor(() => expect(screen.queryByRole('alert')).toBeNull()); await enviar(); expect(enviado().adjuntos).toEqual([]);
   });
-  it('rechaza Word en carga clásica sin transferir ni perder el relato NNA',async()=>{
-    const {port}=mount(true);await minimal();const story=screen.getByRole('textbox',{name:/^Cuéntanos qué pasó/}) as HTMLTextAreaElement;await userEvent.type(story,'Relato que se conserva');
-    const input=document.getElementById('nna-files') as HTMLInputElement;expect(input.accept.split(',')).not.toContain('.doc');expect(input.accept.split(',')).not.toContain('.docx');
-    for(const extension of ['doc','docx']){fireEvent.change(input,{target:{files:[new File(['fixture sintético'],'antecedente.'+extension)]}});await screen.findAllByText('Selecciona PDF, imágenes PNG, JPG o WebP, o TXT.');}
-    expect(port.replace).not.toHaveBeenCalled();expect(story.value).toBe('Relato que se conserva');
+  it('rechaza Word antes de transferir y conserva el relato', async () => {
+    render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato que se conserva'); const entrada = porId<HTMLInputElement>('nna-files');
+    expect(entrada.accept.split(',')).not.toContain('.doc'); expect(entrada.accept.split(',')).not.toContain('.docx');
+    for (const extension of ['doc', 'docx']) { fireEvent.change(entrada, { target: { files: [archivo('antecedente.' + extension)] } }); await screen.findAllByText('Selecciona PDF, imágenes PNG, JPG o WebP, o TXT.'); }
+    expect(api.posts(/adjuntos$/)).toHaveLength(0); expect(relato().value).toBe('Relato que se conserva');
   });
-  it('escribe celular con prefijo fijo y revisa contactos normalizados sin exigir un canal inseguro',async()=>{
-    const {review}=mount(true);await identity();await userEvent.selectOptions(screen.getByRole('combobox',{name:/^Región/}),'13');await userEvent.selectOptions(screen.getByRole('combobox',{name:/¿Cómo podemos contactarte/}),'celular');
-    const phone=screen.getByRole('textbox',{name:/^Número de celular/}) as HTMLInputElement;await userEvent.type(phone,'12345678');expect(phone.value).toBe('12345678');await userEvent.click(screen.getByRole('checkbox',{name:/Quiero agregar otra forma/}));await userEvent.selectOptions(screen.getByRole('combobox',{name:'Otra forma de contacto'}),'email');await userEvent.type(screen.getByRole('textbox',{name:'Correo electrónico'}),'Usuario+Alias@sub.correo.algo');await userEvent.type(screen.getByRole('textbox',{name:/^Cuéntanos qué pasó/}),'Relato sintético');await userEvent.click(screen.getByRole('button',{name:'Revisar mi comunicación'}));await waitFor(()=>expect(review).toHaveBeenCalledOnce());expect(review.mock.calls[0][0]).toMatchObject({'nna-primary-celular':'+56912345678','nna-secondary-email':'Usuario+Alias@sub.correo.algo'});
-  });
-
 });

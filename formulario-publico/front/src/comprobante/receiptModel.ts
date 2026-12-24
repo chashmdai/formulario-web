@@ -1,4 +1,4 @@
-import {fileSize} from '../ui/AttachmentStatus';
+import {fileSize} from '../ui/archivos';
 import type {IdentityView,JourneyKind} from '../formulario/api';
 import {adultSections,nnaSections} from '../formulario/reviewModel';
 import type {SummarySection} from '../formulario/reviewModel';

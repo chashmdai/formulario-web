@@ -34,7 +34,7 @@ describe('Confirmación ciudadana con actualización automática',()=>{
  it('muestra el folio y comprobante institucional al llegar ACK y detiene las consultas',async()=>{
   const check=vi.fn().mockResolvedValue(undefined),download=vi.fn();
   const {rerender}=render(<ReceiptPanel receipt={pending} busy={false} onCheck={check} onDownload={download}/>);
-  expect(document.querySelector('.receipt-waiting .ui-spinner')?.getAttribute('aria-hidden')).toBe('true');
+  expect(document.querySelector('.recibo-estado .girando')?.getAttribute('aria-hidden')).toBe('true');
   expect(screen.queryByRole('button',{name:'Descargar registro institucional (JSON)'})).toBeNull();
   rerender(<ReceiptPanel receipt={confirmed} busy={false} onCheck={check} onDownload={download}/>);
   expect(screen.getByRole('heading',{name:'Comunicación registrada'})).toBeTruthy();expect(screen.getByText('COM-000123')).toBeTruthy();
@@ -56,7 +56,7 @@ describe('Confirmación ciudadana con actualización automática',()=>{
  it('el PDF es la acción principal, no se duplica mientras se prepara y un fallo conserva las evidencias',async()=>{
   let finish:(value?:unknown)=>void=()=>{};const pdf=vi.fn(()=>new Promise(resolve=>{finish=resolve;}));const download=vi.fn();
   render(<ReceiptPanel receipt={confirmed} busy={false} onCheck={vi.fn()} onDownload={download} onPdf={pdf}/>);
-  const button=screen.getByRole('button',{name:'Descargar comprobante PDF'});expect(button.className).toContain('btn-primary');
+  const button=screen.getByRole('button',{name:'Descargar comprobante PDF'});expect(button.className).toContain('boton-principal');
   fireEvent.click(button);expect(pdf).toHaveBeenCalledWith(confirmed,expect.any(Function));
   const busy=screen.getByRole('button',{name:'Preparando comprobante…'}) as HTMLButtonElement;expect(busy.disabled).toBe(true);fireEvent.click(busy);expect(pdf).toHaveBeenCalledTimes(1);
   await act(async()=>{finish();});expect(screen.getByRole('button',{name:'Descargar comprobante PDF'})).toBeTruthy();expect(screen.queryByRole('alert')).toBeNull();
@@ -71,7 +71,7 @@ describe('Confirmación ciudadana con actualización automática',()=>{
   render(<ReceiptPanel receipt={pending} busy={false} onCheck={vi.fn()} onDownload={download} onPdf={pdf}/>);
   expect(screen.getByText('Registro institucional pendiente')).toBeTruthy();expect(screen.queryByRole('button',{name:/comprobante PDF/})).toBeNull();
   expect(screen.queryByRole('button',{name:'Descargar registro institucional (JSON)'})).toBeNull();expect(screen.queryByText(/^Folio:/)).toBeNull();
-  expect(screen.getByText(pending.id)).toBeTruthy();expect(screen.getByRole('heading',{name:'Guarda tu referencia de recepción'})).toBeTruthy();
+  expect(screen.getByText(pending.id)).toBeTruthy();expect(screen.getByRole('heading',{name:'Guarda tu referencia'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Descargar evidencia de custodia (JSON)'}));expect(download).toHaveBeenCalledWith(pending.custodia,'comprobante-custodia-'+pending.id+'.json');
   await act(()=>vi.advanceTimersByTimeAsync(60000));expect(screen.queryByRole('button',{name:/comprobante PDF/})).toBeNull();expect(pdf).not.toHaveBeenCalled();
  });

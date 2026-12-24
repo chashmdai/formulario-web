@@ -21,7 +21,7 @@ export async function json<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const getSession = () => json<Session>('/api/session');
-let csrf: Promise<Csrf> | null = null;
+let csrf: Promise<Csrf> | null = null, csrfVigente: Csrf | null = null;
 /**
  * Token CSRF de la sesión vigente. Se conserva solo en memoria durante la vida de la página (nunca en almacenamiento):
  * el servidor lo sigue validando en cada mutación; evita un viaje de ida y vuelta previo a cada envío.
@@ -30,12 +30,14 @@ export function getCsrf(): Promise<Csrf> {
   if (!csrf) {
     const pending = json<Csrf>('/api/csrf');
     csrf = pending;
-    pending.catch(() => { if (csrf === pending) csrf = null; });
+    pending.then(value => { if (csrf === pending) csrfVigente = value; }, () => { if (csrf === pending) csrf = null; });
   }
   return csrf;
 }
 /** Descarta el token en memoria (sesión renovada, expirada o rechazo del servidor). */
-export function forgetCsrf() { csrf = null; }
+export function forgetCsrf() { csrf = null; csrfVigente = null; }
+/** Token ya obtenido, para una última solicitud al cerrar la página; nunca lo pide ni lo espera. */
+export const csrfEnMemoria = () => csrfVigente;
 /**
  * Mutación con el token CSRF en cabecera. Si el servidor rechaza el token (403, por ejemplo tras renovarse la sesión),
  * se obtiene uno nuevo y se reintenta una sola vez; un 403 legítimo vuelve a fallar igual que antes.

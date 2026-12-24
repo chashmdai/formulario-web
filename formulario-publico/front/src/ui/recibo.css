@@ -1,0 +1,16 @@
+.recibo { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 700px); gap: 40px clamp(36px, 7vw, 112px); align-items: start; padding-top: clamp(28px, 5vw, 72px); }
+.recibo-ronda { width: 100%; } .recibo-cuerpo { display: grid; gap: 34px; } .recibo-cuerpo > [aria-live] { display: grid; gap: 28px; }
+.recibo h1 { font-size: clamp(2.2rem, 6vw, 4.1rem); line-height: .98; letter-spacing: -.032em; }
+.recibo-bajada { max-width: 46ch; font-size: 1.22rem; color: var(--tinta-2); }
+.recibo-numero { --trazo: var(--puerta-1); display: grid; gap: 6px; justify-items: start; padding: 24px clamp(36px, 6vw, 60px); color: var(--sobre-puerta); }
+.recibo-numero strong { font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 700; line-height: 1.05; letter-spacing: -.02em; overflow-wrap: anywhere; } .recibo-numero .recibo-referencia { font-size: clamp(1.15rem, 3.2vw, 1.5rem); letter-spacing: 0; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.recibo-numero .boton { min-height: 2.75rem; padding: .4rem 1.1rem; margin: 6px 0 0 -4px; background: var(--sobre-puerta); color: var(--trazo); font-size: 1rem; } [data-theme=contrast] .recibo-numero .boton { color: #000; }
+.recibo-estado { display: grid; gap: 18px; } .recibo-estado li { display: grid; grid-template-columns: 28px 1fr; gap: 14px; align-items: start; } .recibo-estado strong { font-weight: 650; } .recibo-estado p { color: var(--tinta-2); }
+.recibo-estado .icono { width: 28px; height: 28px; padding: 4px; border-radius: 50%; background: var(--bien); color: var(--papel); stroke-width: 3; } .recibo-estado .girando { width: 24px; height: 24px; margin: 2px; color: var(--accion); animation-duration: 1.4s; }
+.recibo-guardar { display: grid; gap: 12px; } .recibo-guardar h2 { font-size: 1.6rem; } .recibo-guardar .boton { margin-top: 8px; }
+.recibo-cierre { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; padding: 22px 26px; border-radius: var(--radio-grande); background: var(--hundido); } .recibo-cierre p { color: var(--tinta-2); max-width: 44ch; } [data-theme=contrast] .recibo-cierre { border: 2px solid; }
+.recibo code { overflow-wrap: anywhere; font: inherit; font-weight: 600; }
+.recibo-datos { display: grid; gap: 0; border-top: 1px solid var(--linea); } .recibo-datos > div { display: grid; grid-template-columns: minmax(0, 13rem) 1fr; gap: 2px 20px; padding: 12px 0; border-bottom: 1px solid var(--linea); } .recibo-datos dt { color: var(--tinta-2); } .recibo-datos dd { font-weight: 600; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .recibo { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 12px; } .recibo-ronda { width: 118px; } }
+@media (max-width: 560px) { .recibo-datos > div { grid-template-columns: 1fr; } }
+@media print { .recibo-ronda, .recibo-cierre, .recibo .boton { display: none; } }

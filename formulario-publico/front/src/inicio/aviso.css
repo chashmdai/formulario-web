@@ -1,0 +1,10 @@
+.aviso-texto { max-width: 66ch; }
+.aviso-texto h3 { margin: 28px 0 6px; font-size: 1.22rem; }
+.aviso-texto p + p { margin-top: 12px; }
+.aviso-destacado { display: flex; gap: 14px; font-size: 1.16rem; line-height: 1.45; }
+.aviso-destacado .icono { margin-top: .08em; color: var(--accion); } .aviso-destacado strong { display: block; font-weight: 650; }
+.aviso-legal { color: var(--tinta-2); font-size: 1rem; }
+.otros-canales h2 { font-size: 1.4rem; margin-bottom: 8px; }
+.otros-canales ul { margin-top: 14px; border-top: 1px solid var(--linea); }
+.otros-canales a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 20px; padding: 14px 0; border-bottom: 1px solid var(--linea); color: var(--tinta); text-decoration: none; }
+.otros-canales a > span { color: var(--enlace); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }

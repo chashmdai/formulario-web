@@ -1,147 +1,67 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../api';
-import NnaPage from './NnaPage';
+import { RUTA_INICIO, RUTA_NNA, navegar } from '../app/rutas';
+import { respuesta, simularApi } from '../test/api';
+import { continuar, enEtapa, enRevision, escribirNombre, porId, revisar } from '../test/pasos';
 import AdultPage from './AdultPage';
-import type { IdentityView, Journey } from './api';
-import { ADULT_PRIVACY_ROUTE, isAdultDerivation, redirectToAdult } from './derivation';
+import { ADULT_PRIVACY_ROUTE, isAdultDerivation } from './derivation';
+import NnaPage from './NnaPage';
 
-const redirect = vi.hoisted(() => ({calls: 0}));
-vi.mock('./derivation', async original => {
-  const actual = await original<typeof import('./derivation')>();
-  return {...actual, redirectToAdult: () => { redirect.calls++; }};
-});
-
-const journey: Journey = {id: '11111111-1111-4111-8111-111111111111', tipo: 'NNA', avisoVersion: 'NNA_LAB_1', aceptaCanal: false, estado: 'BORRADOR', venceEn: '2026-10-24T00:00:00Z'};
-const revised = (runInformado: boolean): IdentityView => ({personaId: 'presentador-nna', estado: 'REVISADO', autenticada: false, runInformado,
-  camposFaltantes: ['primerNombre', 'segundoNombre', 'primerApellido', 'segundoApellido', 'edad'], camposObligatorios: ['primerNombre', 'primerApellido'], valoresDeclarados: {}, mensaje: 'Completa tus datos.'});
-const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+let api: ReturnType<typeof simularApi>;
+beforeEach(() => { api = simularApi({ existe: true }); navegar(RUTA_INICIO, { reemplazar: true }); navegar(RUTA_NNA); });
 /** Respuesta del servidor ante la derivación: un problema genérico, sin fecha, edad ni antecedentes registrales. */
-const gone = () => response({type: 'about:blank', title: 'Gone', status: 410, detail: 'Operación no completada. Conserve su clave o identificador para reintentar.'}, 410);
-let identity: IdentityView | null, withRun: 'menor' | 'adulto' | 'falla', restoreGone: boolean, submitGone: boolean, actualGone: boolean;
-const requests: {path: string; method: string}[] = [];
-
-beforeEach(() => {
-  identity = null; withRun = 'adulto'; restoreGone = false; submitGone = false; actualGone = false; redirect.calls = 0; requests.length = 0;
-  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
-  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
-  vi.spyOn(window, 'fetch').mockImplementation(async (input, init) => {
-    const path = String(input), method = init?.method || 'GET', body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
-    requests.push({path, method});
-    if (path === '/api/csrf') return response({token: 'csrf-test', parameterName: '_csrf', headerName: 'X-CSRF-TOKEN'});
-    if (path === '/api/session') return response({authenticated: false, identity: null, environment: 'SANDBOX', loginAvailable: true});
-    if (path === '/api/formulario/capacidades') return response({disponible: true, avisoNna: 'NNA_LAB_1', avisoAdulto: 'ADULTO_LAB_1'});
-    if (path === '/api/formulario/recepcion/capacidades') return response({nna: true, adultos: true});
-    if (path === '/api/formulario/actual') { if (actualGone) { actualGone = false; return gone(); } return response(journey); }
-    if (path === '/api/formulario/recorridos' && method === 'POST') return response({...journey, tipo: body.tipo, aceptaCanal: body.aceptaCanalDigital, avisoVersion: body.avisoVersion});
-    if (path.endsWith('/personas/presentador-nna') && method === 'GET') return restoreGone ? gone() : identity ? response(identity) : response({}, 404);
-    if (path.endsWith('/identificacion') && method === 'DELETE') { identity = null; return new Response(null, {status: 204}); }
-    if (path.endsWith('/identificacion') && method === 'POST') {
-      if (!body.runNumero) { identity = revised(false); return response(identity); }
-      if (withRun === 'adulto') return gone();
-      if (withRun === 'falla') return response({}, 503);
-      identity = revised(true); return response(identity);
-    }
-    if (path.endsWith('/declaracion') && method === 'POST') { identity = {...identity!, valoresDeclarados: body.atributos}; return response(identity); }
-    if (path.endsWith('/adjuntos')) return response([]);
-    if (path.endsWith('/comunicaciones') && method === 'POST') return submitGone ? gone() : response({}, 503);
-    throw new Error(`Solicitud inesperada en prueba: ${path}`);
-  });
-});
-afterEach(() => { vi.restoreAllMocks(); });
-
-async function enterRun() {
-  await userEvent.click(await screen.findByRole('radio', {name: /Sí, quiero ingresarlo/}));
-  await userEvent.type(screen.getByRole('textbox', {name: /^RUN/}), '12345678');
-  await userEvent.type(screen.getByRole('textbox', {name: 'Dígito verificador del RUN'}), '5');
+const derivado = () => respuesta({ type: 'about:blank', title: 'Gone', status: 410, detail: 'Operación no completada. Conserve su clave o identificador para reintentar.' }, 410);
+const direccion = () => window.location.pathname + window.location.search;
+const cierreRetenido = () => { const evento = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(evento); return evento.defaultPrevented; };
+const sinAdvertencias = () => { expect(screen.queryByRole('alert')).toBeNull(); expect(document.body.textContent).not.toMatch(/mayor de edad|18 años|derivad|redirig|Registro Civil/i); };
+async function hastaIdentidad() {
+  render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato sintético.'); await screen.findByText('Fotos o documentos'); await continuar(); await enEtapa('Cuéntanos sobre ti'); await screen.findByRole('textbox', { name: /^Primer nombre/ });
 }
-const unloadBlocked = () => { const event = new Event('beforeunload', {cancelable: true}); window.dispatchEvent(event); return event.defaultPrevented; };
-const noWarnings = () => {
-  expect(screen.queryByRole('alert')).toBeNull();
-  expect(document.body.textContent).not.toMatch(/mayor de edad|18 años|derivad|redirig|Registro Civil/i);
-};
+async function darRun() {
+  await userEvent.click(screen.getByRole('radio', { name: 'Sí, quiero darlo' })); await userEvent.type(screen.getByRole('textbox', { name: /^RUN/ }), '12345678'); await userEvent.type(screen.getByRole('textbox', { name: 'Dígito verificador del RUN' }), '5');
+}
+const alConsultarRun = (contestar: () => Response) => { api.estado.antes = async (path, method, body) => path.endsWith('/identificacion') && method === 'POST' && body?.runNumero ? contestar() : null; };
 
 describe('Derivación NNA → adulto por edad registral', () => {
-  it('con 18 o más según la fuente redirige directo al aviso adulto, sin avisos ni bloqueo de salida', async () => {
-    render(<NnaPage />);
-    await userEvent.type(await screen.findByRole('textbox', {name: /^Primer nombre/}), 'NOMBRE');
-    expect(unloadBlocked()).toBe(true);
-    await enterRun();
-    await waitFor(() => expect(redirect.calls).toBe(1), {timeout: 3000});
-    noWarnings();
-    expect(unloadBlocked()).toBe(false);
-    // No se declara, adjunta ni envía nada del recorrido NNA tras la señal, ni se crea un recorrido adulto aquí.
-    expect(requests.filter(r => r.method === 'POST' && /declaracion|comunicaciones|recorridos$/.test(r.path))).toEqual([]);
+  it('con 18 o más según la fuente va directo al aviso adulto, sin avisos, sin retener la salida y sin dejar sus pasos en el historial', async () => {
+    alConsultarRun(derivado); await hastaIdentidad(); expect(cierreRetenido()).toBe(true); await darRun();
+    await waitFor(() => expect(direccion()).toBe(ADULT_PRIVACY_ROUTE), { timeout: 3000 }); sinAdvertencias(); expect(cierreRetenido()).toBe(false);
+    // No se declara, adjunta ni envía nada del recorrido NNA tras la señal, ni se crea un recorrido adulto aquí; el relato desaparece.
+    expect(api.posts(/declaracion|comunicaciones|recorridos$/)).toEqual([]); expect(screen.queryByRole('textbox')).toBeNull(); expect(document.body.textContent).not.toContain('Relato sintético');
+    act(() => window.history.back()); await waitFor(() => expect(direccion()).toBe(RUTA_INICIO));
   });
   it('con menos de 18 permanece en el recorrido NNA', async () => {
-    withRun = 'menor'; render(<NnaPage />);
-    await enterRun();
-    await waitFor(() => expect(requests.some(r => r.method === 'POST' && r.path.endsWith('/identificacion'))).toBe(true));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)); });
-    expect(redirect.calls).toBe(0);
-    expect(screen.getByRole('textbox', {name: /^Primer nombre/})).toBeTruthy();
+    await hastaIdentidad(); await darRun(); await waitFor(() => expect(api.posts(/identificacion$/).some(s => s.body?.runNumero)).toBe(true), { timeout: 2000 });
+    await screen.findByRole('textbox', { name: /^Primer nombre/ }); expect(direccion()).toBe(RUTA_NNA);
   });
   it('una consulta fallida mantiene el recorrido NNA y muestra el error habitual', async () => {
-    withRun = 'falla'; render(<NnaPage />);
-    await enterRun();
-    expect(await screen.findByText(/No pudimos guardar o revisar tus datos/, {}, {timeout: 3000})).toBeTruthy();
-    expect(redirect.calls).toBe(0);
+    alConsultarRun(() => respuesta({}, 503)); await hastaIdentidad(); await darRun(); expect(await screen.findByText(/No pudimos guardar o revisar tus datos/, {}, { timeout: 3000 })).toBeTruthy(); expect(direccion()).toBe(RUTA_NNA);
   });
   it('al recargar un recorrido ya derivado redirige sin mensajes', async () => {
-    restoreGone = true; render(<NnaPage />);
-    await waitFor(() => expect(redirect.calls).toBe(1));
-    noWarnings();
+    api.estado.antes = async (path, method) => path.endsWith('/personas/presentador-nna') && method === 'GET' ? derivado() : null; render(<NnaPage />); await waitFor(() => expect(direccion()).toBe(ADULT_PRIVACY_ROUTE)); sinAdvertencias();
   });
   it('si la respuesta de derivación se perdió, la recarga no abre otro recorrido NNA y redirige', async () => {
-    actualGone = true; render(<NnaPage />);
-    await waitFor(() => expect(redirect.calls).toBe(1));
-    noWarnings();
-    expect(requests.filter(r => r.method === 'POST')).toEqual([]);
-  });
-  it('el formulario adulto muestra su aviso de privacidad y solo crea el recorrido al aceptar', async () => {
-    actualGone = true; render(<AdultPage mode="manual" />);
-    const dialog = await screen.findByRole('dialog', {name: /conoce cómo cuidaremos tus datos/});
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(requests.filter(r => r.method === 'POST')).toEqual([]);
-    expect(screen.queryByRole('textbox', {name: /Relato|Cuéntanos/})).toBeNull();
-    await userEvent.click(within(dialog).getByRole('radio', {name: /^Acepto/}));
-    expect(requests.filter(r => r.method === 'POST')).toEqual([]);
-    await userEvent.click(within(dialog).getByRole('button', {name: 'Continuar'}));
-    await waitFor(() => expect(requests.filter(r => r.method === 'POST' && r.path === '/api/formulario/recorridos')).toHaveLength(1));
+    api.estado.antes = async path => path === '/api/formulario/actual' ? derivado() : null; render(<NnaPage />); await waitFor(() => expect(direccion()).toBe(ADULT_PRIVACY_ROUTE)); sinAdvertencias(); expect(api.posts(/./)).toEqual([]);
   });
   it('si el servidor deriva al enviar, no muestra error ni comprobante y redirige', async () => {
-    submitGone = true; render(<NnaPage />);
-    await userEvent.click(await screen.findByRole('radio', {name: /No sé mi RUN/}));
-    await userEvent.type(await screen.findByRole('textbox', {name: /^Primer nombre/}), 'NOMBRE');
-    await userEvent.type(screen.getByRole('textbox', {name: /^Primer apellido/}), 'APELLIDO');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /^Región/}), '13');
-    await userEvent.selectOptions(screen.getByRole('combobox', {name: /¿Cómo podemos contactarte/}), 'unsafe');
-    await userEvent.click(screen.getByRole('button', {name: 'Continuar'}));
-    await userEvent.type(await screen.findByRole('textbox', {name: /^Cuéntanos qué pasó/}), 'Relato sintético.');
-    await userEvent.click(screen.getByRole('button', {name: 'Revisar mi comunicación'}));
-    const dialog = await screen.findByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', {name: 'Enviar comunicación'}));
-    await waitFor(() => expect(redirect.calls).toBe(1));
-    noWarnings();
-    expect(screen.queryByRole('heading', {name: 'Recibimos tu comunicación'})).toBeNull();
+    await hastaIdentidad(); await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13'); await continuar(); await enEtapa('¿Cómo podemos contactarte?'); await userEvent.click(porId('nna-primary-method-unsafe')); await revisar();
+    api.estado.antes = async (path, method) => path.endsWith('/comunicaciones') && method === 'POST' ? derivado() : null; await userEvent.click(await enRevision());
+    await waitFor(() => expect(direccion()).toBe(ADULT_PRIVACY_ROUTE)); sinAdvertencias(); expect(screen.queryByRole('heading', { name: 'Recibimos tu comunicación' })).toBeNull();
+  });
+  it('el formulario adulto muestra su aviso de privacidad y solo crea el recorrido al aceptar y elegir cómo identificarse', async () => {
+    api.estado.antes = async path => path === '/api/formulario/actual' ? derivado() : null; render(<AdultPage modo="manual" />); expect(await screen.findByRole('heading', { name: 'Antes de continuar, conoce cómo cuidaremos tus datos' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull(); expect(screen.queryByRole('textbox')).toBeNull(); await userEvent.click(screen.getByRole('radio', { name: /^Acepto/ })); expect(api.posts(/./)).toEqual([]);
+    await userEvent.click(screen.getByRole('button', { name: 'No tengo ClaveÚnica' })); await waitFor(() => expect(api.posts(/recorridos$/)).toHaveLength(1)); expect(api.posts(/recorridos$/)[0].body).toEqual({ tipo: 'ADULTO_DECLARADO', avisoVersion: 'ADULTO_LAB_1', aceptaCanalDigital: true });
   });
 });
-
 describe('Señal de derivación', () => {
   it('solo un 410 del servidor deriva; el navegador no decide por edad', () => {
-    expect(isAdultDerivation(new ApiError(410))).toBe(true);
-    for (const status of [400, 404, 409, 429, 502, 503]) expect(isAdultDerivation(new ApiError(status))).toBe(false);
-    expect(isAdultDerivation(new Error('410'))).toBe(false);
-    expect(isAdultDerivation({status: 410})).toBe(false);
+    expect(isAdultDerivation(new ApiError(410))).toBe(true); for (const status of [400, 404, 409, 429, 502, 503]) expect(isAdultDerivation(new ApiError(status))).toBe(false);
+    expect(isAdultDerivation(new Error('410'))).toBe(false); expect(isAdultDerivation({ status: 410 })).toBe(false);
   });
-  it('el destino es el aviso de privacidad adulto, sin datos del recorrido NNA', async () => {
-    const url = new URL(ADULT_PRIVACY_ROUTE, 'https://localhost');
-    expect(Object.fromEntries(url.searchParams)).toEqual({vista: 'formulario-adulto', modo: 'manual'});
-    const actual = await vi.importActual<typeof import('./derivation')>('./derivation');
-    const replace = vi.fn();
-    actual.redirectToAdult({replace});
-    expect(replace).toHaveBeenCalledExactlyOnceWith(ADULT_PRIVACY_ROUTE);
-    expect(redirectToAdult).not.toBe(actual.redirectToAdult);
+  it('el destino es el aviso de privacidad adulto, sin datos del recorrido NNA', () => {
+    expect(Object.fromEntries(new URL(ADULT_PRIVACY_ROUTE, 'https://localhost').searchParams)).toEqual({ vista: 'formulario-adulto', modo: 'manual' });
   });
 });

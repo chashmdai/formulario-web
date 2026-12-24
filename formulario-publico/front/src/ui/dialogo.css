@@ -1,0 +1,10 @@
+.dialogo { width: min(540px, calc(100vw - 32px)); max-height: min(88dvh, 860px); margin: auto; padding: 0; border: 0; border-radius: var(--radio-grande); background: var(--papel); color: var(--tinta); box-shadow: var(--sombra); overscroll-behavior: contain; transition: opacity .2s var(--salida), transform .2s var(--salida); }
+.dialogo-ancho { width: min(900px, calc(100vw - 32px)); }
+.dialogo::backdrop { background: var(--velo); transition: opacity .2s ease; }
+@starting-style { .dialogo[open] { opacity: 0; transform: translateY(12px) scale(.985); } .dialogo[open]::backdrop { opacity: 0; } }
+.dialogo-cabeza { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 26px 20px 0 28px; } .dialogo-cabeza h2 { font-size: 1.55rem; overflow-wrap: anywhere; }
+.dialogo-cerrar { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--hundido); }
+.dialogo-cuerpo { padding: 14px 28px 24px; }
+.dialogo-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; padding: 0 28px 28px; }
+[data-theme=contrast] .dialogo { border: 2px solid #fff; }
+@media (max-width: 560px) { .dialogo-acciones .boton { flex: 1 1 100%; } .dialogo { margin-bottom: max(16px, env(safe-area-inset-bottom)); } }

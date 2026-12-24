@@ -1,4 +1,4 @@
-import logoSvg from '../prototipo/assets/logo.svg?raw';
+import logoSvg from '../assets/logo.svg?raw';
 import roboto400Latin from '@fontsource/roboto/files/roboto-latin-400-normal.woff?url';
 import roboto400LatinExt from '@fontsource/roboto/files/roboto-latin-ext-400-normal.woff?url';
 import roboto400Greek from '@fontsource/roboto/files/roboto-greek-400-normal.woff?url';

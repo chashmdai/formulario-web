@@ -1,9 +1,10 @@
 import { ApiError, csrfFetch, json } from '../api';
 import { getCurrentJourney, getJourneyCapabilities, startJourney } from './api';
 import type { Journey } from './api';
-import type { Attachment, AttachmentPort } from './NnaFlow';
 import type { InstitutionReference, PersonReference } from './adultRules';
 
+export interface Attachment {id: string; nombre: string; tamanio: number; sha256: string; estado: string; tipo?: string}
+export interface AttachmentPort {replace: (files: File[]) => Promise<Attachment[]>; clear: () => Promise<void>}
 export interface CustodyReceipt {algoritmo: string; keyId: string; payload: string; firma: string}
 export interface SubmissionState {
   id: string; estado: 'PENDIENTE_REGISTRO_SIGER' | 'REGISTRADA_SIGER'; custodia: CustodyReceipt;
@@ -32,7 +33,6 @@ export async function submitCapture(journey: string, key: string, body: Complete
   if (!response.ok) throw new ApiError(response.status);
   return parseSubmission(await response.json() as SubmissionState);
 }
-export const submitNna=submitCapture;
 export function attachmentPort(journey: string): AttachmentPort {
   return {
     async replace(files: File[]) {

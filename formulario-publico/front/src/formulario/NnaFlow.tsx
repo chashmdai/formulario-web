@@ -1,135 +1,135 @@
-import type {MediaControl} from '../ui/MediaAttachments';
-import { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { ChangeEvent, RefObject } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Session } from '../api';
+import { Aviso } from '../ui/Aviso';
+import { Icono } from '../ui/Icono';
+import { Adjuntos } from './Adjuntos';
 import type { IdentityView, Journey } from './api';
+import { Asistente, REVISION, ResumenErrores, enfocarCampo, usePasos } from './Asistente';
+import type { Etapa } from './Asistente';
+import { CampoCasilla, CampoCelular, CampoCorreo, CampoOpciones, CampoRelato, CampoSelector, CampoTexto, CamposTerritorio, CamposTrato, Si } from './campos';
+import { Contexto, crearFormulario, useSeleccion } from './estado';
+import { IdentificationControls } from './IdentificationControls';
 import type { IdentificationHandle } from './IdentificationControls';
-import { useCommitFocus } from '../ui/reveal';
-import { NnaStepOne } from './NnaStepOne';
-import { NnaStepTwo } from './NnaStepTwo';
 import { nnaRequired, nnaValues, validateNna } from './nnaRules';
 import type { FormErrors } from './nnaRules';
+import { nnaSections } from './reviewModel';
+import type { SummarySection } from './reviewModel';
+import { Revision } from './Revision';
+import type { Attachment, AttachmentPort, CompleteCapture } from './submission';
+import type { useEnvio } from './useEnvio';
 
-export interface Attachment {id: string; nombre: string; tamanio: number; sha256: string; estado: string;tipo?:string}
-export interface AttachmentPort {replace: (files: File[]) => Promise<Attachment[]>; clear: () => Promise<void>}
-export interface NnaNavigation {go: (step: number) => void}
-type TextControl = {value: string; onChange: (e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => void; required: boolean; disabled: boolean; 'aria-invalid': boolean; 'aria-errormessage'?: string};
-export interface NnaContext {
-  media?:MediaControl;reviewBlocked?:boolean;onDerived?:()=>void;
-  journey: Journey; session: Session | null; identityRef: RefObject<IdentificationHandle | null>;
-  full: boolean; step: number; attachments: Attachment[]; errors: FormErrors; uploading: boolean; fileFeedback: string;
-  bind: (id: string) => TextControl;
-  check: (id: string) => {checked: boolean; onChange: (e: ChangeEvent<HTMLInputElement>) => void; disabled: boolean};
-  setValue: (id:string,value:string)=>void;value: (id: string) => string; shown: (id: string) => boolean; action: (id: string) => void;
-  onFiles: (e: ChangeEvent<HTMLInputElement>) => void;
+const ETAPAS = ['relato', 'sobre-ti', 'contacto'] as const;
+interface Captura { campos: Record<string, string>; identity: IdentityView; attachments: Attachment[] }
+const etapaDe = (campo: string): typeof ETAPAS[number] => campo === 'nna-story' || campo === 'nna-files' ? 'relato' : /^nna-(primary|secondary|safe|extra|contact)/.test(campo) ? 'contacto' : 'sobre-ti';
+const correcciones = ({ title }: SummarySection): [string][] => title === 'Comunicación' ? [] : [[title === 'Relato' || title === 'Archivos adjuntos' ? 'relato' : title === 'Contacto' ? 'contacto' : 'sobre-ti']];
+const obligatorios = (valores: Readonly<Record<string, string>>) => [...nnaRequired(valores), 'nna-story'];
+const largo = (id: string) => id === 'nna-story' ? 5000 : 500;
+
+function RedSocial({ prefijo }: { prefijo: string }) {
+  return <>
+    <div className="pareja">
+      <CampoSelector id={`${prefijo}-network`} etiqueta="¿Qué red social usas?"><option value="">Selecciona una red social</option>{['Instagram', 'TikTok', 'Snapchat', 'Discord', 'Facebook', 'X (Twitter)'].map(red => <option key={red}>{red}</option>)}<option value="otra">Otra red social</option></CampoSelector>
+      <CampoTexto id={`${prefijo}-handle`} etiqueta="Tu usuario o enlace de perfil" placeholder="Ej.: @usuario" autoCapitalize="none" />
+    </div>
+    <Si cumple={v => v(`${prefijo}-network`) === 'otra'}><CampoTexto id={`${prefijo}-other-network`} etiqueta="¿Cuál red social?" /></Si>
+  </>;
 }
+function Medio({ prefijo }: { prefijo: string }) {
+  const es = (medio: string) => (v: (id: string) => string) => v(`${prefijo}-method`) === medio;
+  return <>
+    <Si cumple={es('celular')}><CampoCelular id={`${prefijo}-celular`} etiqueta="Número de celular" /></Si>
+    <Si cumple={es('email')}><CampoCorreo id={`${prefijo}-email`} etiqueta="Correo electrónico" /></Si>
+    <Si cumple={es('social')}><RedSocial prefijo={prefijo} /></Si>
+  </>;
+}
+
 interface Props {
-  journey: Journey; session: Session | null; full: boolean; filePort: AttachmentPort;
-  onStep?: (step: number) => void;
-  navigationRef?: RefObject<NnaNavigation | null>;
-  initialAttachments?: Attachment[];mediaEnabled?:boolean;
-  /** El servidor invalidó el recorrido NNA por edad registral. */
-  onDerived?: () => void;
-  onReview: (values: Record<string, string>, identity: IdentityView, attachments: Attachment[]) => Promise<void>;
+  /** Nulo mientras el recorrido se abre en segundo plano: se puede empezar a escribir de inmediato. */
+  journey: Journey | null; session: Session | null; multimedia: boolean; port: AttachmentPort | null; archivosIniciales: Attachment[];
+  previo?: ReactNode; envio: ReturnType<typeof useEnvio>; onDerived: () => void;
 }
-/** Dos pasos del mockup. La recepción y la revisión son operaciones del contenedor, nunca simulaciones locales. */
-export function NnaFlow({journey, session, full, filePort, onStep, onReview, onDerived, navigationRef, mediaEnabled=false, initialAttachments = []}: Props) {
-  const [step, setStep] = useState(1);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [errors, setErrors] = useState<FormErrors>({});
-  const [attachments, setAttachments] = useState<Attachment[]>(initialAttachments);
-  const [uploading, setUploading] = useState(false);
-  const [mediaBusy,setMediaBusy]=useState(false);
-  const [working, setWorking] = useState(false);
-  const [failure, setFailure] = useState('');
-  const identityRef = useRef<IdentificationHandle>(null);
-  const form = useRef<HTMLFormElement>(null);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const focusAfterCommit = useCommitFocus(working || uploading);
-  const focusStep = (target: number) => focusAfterCommit(() => ({section: document.getElementById(target === 1 ? 'nna-step-one' : 'nna-step-two'),
-    target: document.getElementById(target === 1 ? 'nna-ident-title' : 'nna-story-title')}));
-  const value = (id: string) => values[id] || '';
-  const required = nnaRequired(values);
-  function changed(id: string, next: string) {
-    setValues(old => ({...old, [id]: next, ...(id === 'nna-region' ? {'nna-commune': ''} : {})}));
-    setErrors(old => {const copy = {...old};delete copy[id];return copy;});
+/** Recorrido para niños, niñas y adolescentes: primero lo que quieren contar, después los datos mínimos. */
+export function NnaFlow({ journey, session, multimedia, port, archivosIniciales, previo, envio, onDerived }: Props) {
+  const [formulario] = useState(() => crearFormulario((id): Record<string, string> => id === 'nna-region' ? { 'nna-commune': '' } : {}));
+  const [adjuntos, setAdjuntos] = useState<Attachment[] | null>(null), [cargando, setCargando] = useState(false), [ocupado, setOcupado] = useState(false), [fallo, setFallo] = useState(''), [intento, setIntento] = useState(0), [deIdentidad, setDeIdentidad] = useState<FormErrors>({});
+  const [editando, setEditando] = useState(false), identidad = useRef<IdentificationHandle>(null), pasos = usePasos<Captura>(ETAPAS, envio.retenido), revision = pasos.captura;
+  const errores = useSeleccion(formulario, estado => estado.errores);
+  const archivos = adjuntos ?? archivosIniciales, bloqueado = ocupado || envio.ocupado || envio.retenido;
+  const contexto = useMemo(() => ({ formulario, obligatorios, largo, bloqueado }), [formulario, bloqueado]);
+
+  function irAlCampo(id: string) { pasos.ir(etapaDe(id)); requestAnimationFrame(() => enfocarCampo(id)); }
+  function problemas(filtro: (campo: string) => boolean): FormErrors {
+    const { valores, errores: vigentes } = formulario.leer(), pendientes: FormErrors = { ...validateNna(valores, true), ...(vigentes['nna-files'] ? { 'nna-files': vigentes['nna-files'] } : {}) };
+    return Object.fromEntries(Object.entries(pendientes).filter(([campo]) => filtro(campo)));
   }
-  function shown(id: string) {
-    if (id.includes(':')) {const [prefix, channel] = id.split(':');return (prefix !== 'nna-secondary' || value('nna-extra-contact') === 'true') && value(`${prefix}-method`) === channel;}
-    if (id.endsWith('-other-network-wrap')) return value(id.replace('-other-network-wrap','-network')) === 'otra';
-    if (id === 'nna-secondary-panel') return value('nna-extra-contact') === 'true';
-    if (id === 'nna-unsafe-note') return value('nna-primary-method') === 'unsafe';
-    if (id === 'nna-contact-safety') return !!value('nna-primary-method') && value('nna-primary-method') !== 'unsafe';
-    if (id === 'nna-files-clear') return attachments.length > 0 || !!errors['nna-files'];
-    return true;
+  async function ejecutar(accion: () => Promise<void>) {
+    if (ocupado) return;
+    setOcupado(true); setFallo('');
+    try { await accion(); } catch { setFallo('No pudimos revisar tu comunicación. Inténtalo nuevamente.'); } finally { setOcupado(false); setIntento(n => n + 1); }
   }
-  function disabled(id: string) {
-    if (working || uploading) return true;
-    if (id === 'nna-commune') return !value('nna-region');
-    for (const prefix of ['nna-primary','nna-secondary']) if (id.startsWith(`${prefix}-`) && !id.endsWith('-method')) {
-      const channel = value(`${prefix}-method`);
-      return (prefix === 'nna-secondary' && value('nna-extra-contact') !== 'true') || !channel || channel === 'unsafe'
-        || (id.endsWith('-celular') && channel !== 'celular') || (id.endsWith('-email') && channel !== 'email')
-        || ((!id.endsWith('-celular') && !id.endsWith('-email')) && channel !== 'social')
-        || (id.endsWith('-other-network') && value(`${prefix}-network`) !== 'otra');
-    }
-    return false;
-  }
-  function focusErrors(next: FormErrors) {
-    setErrors(next);
-    if (Object.keys(next).length) focusAfterCommit(() => {const summary = form.current?.querySelector<HTMLElement>('#nna-errors') ?? null;return {section: summary, target: summary};});
-  }
-  async function action(id: string) {
-    if (working || uploading) return;
-    setFailure('');
-    if (id === 'nna-back') {setStep(1);onStep?.(1);focusStep(1);return;}
-    if (id === 'nna-files-clear') {
-      setUploading(true);try {await filePort.clear();if (mounted.current) {setAttachments([]);setErrors(old => {const next = {...old};delete next['nna-files'];return next;});}} catch {if (mounted.current) setFailure('No pudimos quitar los archivos. Inténtalo nuevamente.');}
-      finally {if (mounted.current) setUploading(false);}return;
-    }
-    if(id==='nna-review'&&mediaBusy)return;
-    if (id !== 'nna-next' && id !== 'nna-review') return;
-    const next = {...validateNna(values, id === 'nna-review'), ...(errors['nna-files'] ? {'nna-files': errors['nna-files']} : {})};focusErrors(next);
-    setWorking(true);
-    try {
-      // Pasar al relato valida igual, sin reenviar una identificación idéntica; la revisión final siempre confirma.
-      const identity = await identityRef.current?.save({reuse: id === 'nna-next'});
-      if (!mounted.current) return;
-      if (!identity) {setStep(1);onStep?.(1);focusStep(1);return;}
-      if (Object.keys(next).length) return;
-      if (id === 'nna-next') {setStep(2);onStep?.(2);focusStep(2);}
-      else await onReview(nnaValues(values), identity, attachments);
-    } catch {if (mounted.current) setFailure('No pudimos revisar tu comunicación. Inténtalo nuevamente.');}
-    finally {if (mounted.current) setWorking(false);}
-  }
-  function onFiles(event: ChangeEvent<HTMLInputElement>) {
-    const selected = Array.from(event.target.files || []), element = event.target;
-    const allowed = /\.(pdf|png|jpe?g|webp|txt)$/i;
-    let error = '';
-    if (selected.length > 5) error = 'Puedes adjuntar hasta 5 archivos.';
-    else if (selected.some(file => file.size > 10 * 1024 * 1024)) error = 'Cada archivo admite hasta 10 MB.';
-    else if (selected.reduce((sum, file) => sum + file.size, 0) > 25 * 1024 * 1024) error = 'Los archivos admiten hasta 25 MB en total.';
-    else if (selected.some(file => !allowed.test(file.name))) error = 'Selecciona PDF, imágenes PNG, JPG o WebP, o TXT.';
-    if (error) {setErrors(old => ({...old, 'nna-files': error}));element.value = '';return;}
-    setUploading(true);setFailure('');
-    void filePort.replace(selected).then(files => {
-      if (!mounted.current) return;
-      setAttachments(files);setErrors(old => {const copy = {...old};delete copy['nna-files'];return copy;});
-    }).catch(() => {if (mounted.current) setErrors(old => ({...old, 'nna-files': 'No pudimos recibir estos archivos. Revisa su formato o vuelve a intentarlo.'}));})
-      .finally(() => {element.value = '';if (mounted.current) setUploading(false);});
-  }
-  useImperativeHandle(navigationRef, () => ({go: target => {if (full) document.getElementById(target === 1 ? 'nna-ident-title' : 'nna-story-title')?.focus();else void action(target === 1 ? 'nna-back' : 'nna-next');}}));
-  const ctx: NnaContext = {onDerived,media:mediaEnabled?{journey:journey.id,files:attachments,disabled:working,onChange:setAttachments,onBusy:setMediaBusy}:undefined,reviewBlocked:mediaBusy,journey, session, identityRef, full, step, attachments, errors, uploading,
-    fileFeedback: uploading ? 'Estamos recibiendo tus archivos…' : errors['nna-files'] || (attachments.length ? attachments.map(file => file.nombre).join(' · ') : 'Ningún archivo seleccionado'),
-    value, setValue:changed, shown, action: id => {void action(id);}, onFiles,
-    bind: id => ({value: value(id), onChange: e => changed(id, e.target.value), required: required.includes(id) || id === 'nna-story', disabled: disabled(id), 'aria-invalid': !!errors[id], 'aria-errormessage': errors[id]?id+'-summary':undefined}),
-    check: id => ({checked: value(id) === 'true', onChange: e => changed(id, String(e.target.checked)), disabled: working || uploading}),
-  };
-  return <form autoComplete="off" data-audience="nna" id="formulario-nna" noValidate ref={form} onSubmit={e => e.preventDefault()} aria-busy={working || uploading}>
-    <div className="nna-progress" hidden={full}><span id="nna-step-label">Paso {step} de 2</span><div className="nna-track" role="progressbar" aria-label="Avance del formulario" aria-valuemin={1} aria-valuemax={2} aria-valuenow={step}><span id="nna-progress-fill" style={{width: step === 1 ? '50%' : '100%'}}></span></div></div>
-    <div className="error-summary" id="nna-errors" role="alert" tabIndex={-1} hidden={!Object.keys(errors).length}><p>Revisa estos campos para continuar:</p><ul>{Object.entries(errors).map(([id, message]) => <li key={id} id={id+'-summary'}><a href={`#${id}`} onClick={e => {e.preventDefault();const element=document.getElementById(id);const target=id==='nna-story'||id==='nna-files'?2:1;if(!full){setStep(target);onStep?.(target);}requestAnimationFrame(()=>{element?.scrollIntoView?.({block:'center',behavior:'auto'});element?.focus();});}}>{message}</a></li>)}</ul></div>
-    {failure && <p role="alert" className="field-error">{failure}</p>}
-    <NnaStepOne ctx={ctx} /><NnaStepTwo ctx={ctx} />
-  </form>;
+  const continuar = () => ejecutar(async () => {
+    if (pasos.actual === 'sobre-ti' && !journey) { setFallo('Todavía estamos preparando esta parte. Espera un momento y vuelve a intentarlo.'); return; }
+    const faltan = problemas(campo => etapaDe(campo) === pasos.actual);
+    formulario.informar(faltan);
+    // La identificación se valida igual entre etapas, sin reenviar una declaración idéntica a la ya confirmada.
+    if (pasos.actual === 'sobre-ti' && !await identidad.current?.save({ reuse: true })) return;
+    if (!Object.keys(faltan).length) pasos.ir(ETAPAS[pasos.indice + 1]);
+  });
+  const revisar = () => ejecutar(async () => {
+    const faltan = { ...problemas(() => true), ...(cargando ? { 'nna-files': 'Hay archivos que aún no terminan de cargarse. Espera, reintenta o quítalos.' } : {}) };
+    formulario.informar(faltan);
+    const primero = Object.keys(faltan).sort((a, b) => ETAPAS.indexOf(etapaDe(a)) - ETAPAS.indexOf(etapaDe(b)))[0];
+    if (primero && etapaDe(primero) !== 'sobre-ti') { pasos.ir(etapaDe(primero)); return; }
+    if (!journey) throw new Error('Recorrido sin abrir');
+    const identity = await identidad.current?.save();
+    if (!identity || primero) { pasos.ir('sobre-ti'); return; }
+    setEditando(false); pasos.presentar({ campos: nnaValues(formulario.leer().valores), identity, attachments: archivos });
+  });
+  /** Desde la revisión se corrige una etapa y se vuelve directamente al resumen. */
+  function ir(etapa: string) { if (pasos.actual === REVISION) { envio.limpiarError(); setEditando(true); } pasos.ir(etapa); }
+
+  const etapas: Etapa[] = [{
+    id: 'relato', corto: 'Lo que quieres contar', titulo: '¿Qué quieres contarnos?', bajada: 'Escribe con tus propias palabras. No necesitas conocer todos los detalles ni usar palabras especiales.',
+    contenido: <div className="grupo">
+      <CampoRelato id="nna-story" etiqueta="Cuéntanos qué pasó o cómo podemos ayudarte" ayuda="Puedes decir qué ocurrió, cuándo, quiénes estaban o qué necesitas. No tienes que responder todo eso." filas={8} hoja />
+      <Aviso tono="urgente"><p><strong>Si estás en peligro ahora, llama al <a className="telefono" href="tel:133">133</a> o al <a className="telefono" href="tel:147">147</a>.</strong> Son gratis y contestan a cualquier hora.</p></Aviso>
+      {journey && port ? <Adjuntos id="nna-files" multimedia={multimedia} recorrido={journey.id} port={port} archivos={archivos} disabled={bloqueado} error={errores['nna-files'] || ''} onArchivos={setAdjuntos} onOcupado={setCargando} onError={mensaje => formulario.avisar('nna-files', mensaje)} /> : <div className="adjuntos-espera" aria-hidden="true" />}
+      <details className="desplegable"><summary><Icono nombre="mas" />¿Compartes este teléfono o computador?</summary><p>Lo que escribes no queda guardado aquí. Si alguien se acerca, toca «Salir rápido»: cierra tu sesión y abre otro sitio. Tendrías que empezar de nuevo, y la visita puede seguir en el historial del navegador.</p></details>
+    </div>,
+  }, {
+    id: 'sobre-ti', corto: 'Sobre ti', titulo: 'Cuéntanos sobre ti', bajada: 'Necesitamos tu primer nombre, tu primer apellido y tu región. Puedes pedir ayuda a alguien de confianza, si quieres.',
+    contenido: <>
+      <div className="grupo">
+        {journey ? <IdentificationControls journey={journey} session={session} nna identityRef={identidad} onDerived={onDerived} onErrores={setDeIdentidad} /> : <p className="estado" role="status"><span className="girando" aria-hidden="true" />Estamos preparando esta parte…</p>}
+        <CamposTerritorio region="nna-region" comuna="nna-commune" etiquetaRegion="¿En qué región vives?" />
+      </div>
+      <div className="grupo"><div className="grupo-titulo"><h3>¿Cómo te gustaría que te llamemos?</h3><p>Queremos dirigirnos a ti de una forma que te haga sentir a gusto.</p></div><CamposTrato prefijo="nna" /></div>
+    </>,
+  }, {
+    id: 'contacto', corto: 'Cómo contactarte', titulo: '¿Cómo podemos contactarte?', bajada: 'Elige la forma que te resulte más cómoda y segura.',
+    contenido: <div className="grupo">
+      <CampoOpciones id="nna-primary-method" leyenda="Una forma segura de comunicarnos contigo" alternativas={[
+        { valor: 'celular', titulo: 'Celular', icono: 'telefono' }, { valor: 'email', titulo: 'Correo electrónico', icono: 'correo' }, { valor: 'social', titulo: 'Red social', icono: 'arroba' },
+        { valor: 'unsafe', titulo: 'No tengo una forma segura de contacto', detalle: 'Igual puedes enviarnos tu mensaje.', icono: 'resguardo' }]} />
+      <Medio prefijo="nna-primary" />
+      <Si cumple={v => v('nna-primary-method') === 'unsafe'}><Aviso><p>Puedes dejar tu comunicación. Si no indicas un medio seguro, podría no ser posible contactarte.</p></Aviso></Si>
+      <Si cumple={v => !!v('nna-primary-method') && v('nna-primary-method') !== 'unsafe'}>
+        <CampoSelector id="nna-safe" etiqueta="¿Es seguro que te contactemos por ese medio?" ayuda="Dinos si necesitas alguna precaución."><option value="">Prefiero no indicarlo</option><option value="yes">Sí</option><option value="unsure">No estoy seguro o segura</option><option value="no">No, necesito acordar otra forma</option></CampoSelector>
+      </Si>
+      <CampoTexto id="nna-contact-instructions" etiqueta="¿Hay algo que debamos considerar al contactarte?" placeholder="Ej.: un horario o una precaución importante" />
+      <CampoCasilla id="nna-extra-contact">Quiero agregar otra forma de contacto (opcional)</CampoCasilla>
+      <Si cumple={v => v('nna-extra-contact') === 'true'}>
+        <CampoOpciones id="nna-secondary-method" leyenda="Otra forma de contacto" enLinea alternativas={[{ valor: 'celular', titulo: 'Celular' }, { valor: 'email', titulo: 'Correo electrónico' }, { valor: 'social', titulo: 'Red social' }]} />
+        <Medio prefijo="nna-secondary" />
+      </Si>
+    </div>,
+  }];
+  return <Contexto value={contexto}>
+    <Asistente nombre="Formulario para niños, niñas y adolescentes" etapas={etapas} actual={pasos.actual} previo={previo} ocupado={ocupado} detenido={envio.retenido} desdeRevision={editando}
+      errores={<><ResumenErrores errores={intento ? { ...deIdentidad, ...errores } : errores} intento={intento} alElegir={irAlCampo} />{fallo && <Aviso tono="error"><p>{fallo}</p></Aviso>}</>}
+      onContinuar={() => { void continuar(); }} onRevisar={() => { void revisar(); }} onVolver={pasos.volver} onIr={ir}
+      revision={revision && <Revision secciones={nnaSections(revision)} correcciones={correcciones} onCambiar={ir} ocupado={envio.ocupado} retenido={envio.retenido} error={envio.error} onVolver={pasos.volver} onComprobar={() => { void envio.comprobar(); }}
+        onEnviar={() => { void envio.enviar({ campos: revision.campos, personas: [], instituciones: [], adjuntos: revision.attachments.map(f => f.id) } satisfies CompleteCapture); }} />} />
+  </Contexto>;
 }

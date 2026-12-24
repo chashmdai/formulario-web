@@ -34,7 +34,7 @@ describe('RUN automático sin consultas en cada pulsación',()=>{
   const {identityRef}=await mount();vi.useFakeTimers();type('12345678','0');await advance(2000);expect(identifyPerson).not.toHaveBeenCalled();
   type();await advance(400);type('11111111','1');await advance(649);expect(identifyPerson).not.toHaveBeenCalled();await advance(1);
   expect(identifyPerson).toHaveBeenCalledTimes(1);expect(identifyPerson).toHaveBeenLastCalledWith(journey.id,'presentador-adulto','PRESENTADOR','11111111','1');
-  fireEvent.click(screen.getByRole('button',{name:'Revisar RUN'}));await advance(2000);expect(identifyPerson).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button',{name:'Revisar RUN'})).toBeNull();await advance(2000);expect(identifyPerson).toHaveBeenCalledTimes(1);
   fireEvent.change(screen.getByRole('textbox',{name:/^Primer nombre/}),{target:{value:'NOMBRE'}});fireEvent.change(screen.getByRole('textbox',{name:/^Primer apellido/}),{target:{value:'APELLIDO'}});await act(async()=>{await identityRef.current!.save();});expect(identifyPerson).toHaveBeenCalledTimes(1);
  });
  it.each(['completo','parcial','vacio','error','timeout'])('resultado %s solo presenta faltantes o fallback, nunca valores registrales',async state=>{
@@ -45,7 +45,7 @@ describe('RUN automático sin consultas en cada pulsación',()=>{
  });
  it('no activa consulta si falta aceptar el canal',async()=>{await mount({journey:{...journey,aceptaCanal:false}});vi.useFakeTimers();type();await advance(2000);expect(identifyPerson).not.toHaveBeenCalled();});
  it('botón durante debounce usa una sola solicitud y no admite cambios mientras consulta',async()=>{
-  let complete!:(view:IdentityView)=>void;vi.mocked(identifyPerson).mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));await mount();vi.useFakeTimers();type();await advance(300);fireEvent.click(screen.getByRole('button',{name:'Revisar RUN'}));await advance(1000);expect(identifyPerson).toHaveBeenCalledTimes(1);expect((screen.getByRole('textbox',{name:/^RUN/}) as HTMLInputElement).disabled).toBe(true);await act(async()=>{complete(empty());});expect((screen.getByRole('textbox',{name:/^RUN/}) as HTMLInputElement).disabled).toBe(false);
+  let complete!:(view:IdentityView)=>void;vi.mocked(identifyPerson).mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));await mount();vi.useFakeTimers();type();await advance(300);fireEvent.click(screen.getByRole('button',{name:'Revisar RUN'}));await advance(1000);expect(identifyPerson).toHaveBeenCalledTimes(1);expect((screen.getByRole('textbox',{name:/^RUN/}) as HTMLInputElement).readOnly).toBe(true);await act(async()=>{complete(empty());});expect((screen.getByRole('textbox',{name:/^RUN/}) as HTMLInputElement).disabled).toBe(false);
  });
  it('al cambiar RUN retira la identidad anterior una sola vez, aun si el nuevo valor queda inválido',async()=>{
   await mount();vi.useFakeTimers();type();await advance();fireEvent.change(screen.getByRole('textbox',{name:/^Primer nombre/}),{target:{value:'ANTERIOR'}});
@@ -60,7 +60,7 @@ describe('RUN automático sin consultas en cada pulsación',()=>{
  });
  it('NNA solo envía un RUN cuando lo entrega voluntariamente; sin RUN no consulta registros',async()=>{
   vi.mocked(identifyPerson).mockImplementation(async(_j,_p,_role,run)=>({...empty(),personaId:'presentador-nna',runInformado:!!run}));await mount({journey:{...journey,tipo:'NNA',aceptaCanal:false},nna:true});expect(identifyPerson).toHaveBeenCalledTimes(1);expect(identifyPerson).toHaveBeenCalledWith(journey.id,'presentador-nna','PRESENTADOR');
-  fireEvent.click(screen.getByRole('radio',{name:'Sí, quiero ingresarlo'}));vi.useFakeTimers();type();await advance();expect(identifyPerson).toHaveBeenCalledTimes(2);expect(identifyPerson).toHaveBeenLastCalledWith(journey.id,'presentador-nna','PRESENTADOR','12345678','5');
+  fireEvent.click(screen.getByRole('radio',{name:'Sí, quiero darlo'}));vi.useFakeTimers();type();await advance();expect(identifyPerson).toHaveBeenCalledTimes(2);expect(identifyPerson).toHaveBeenLastCalledWith(journey.id,'presentador-nna','PRESENTADOR','12345678','5');
  });
  it('una respuesta del componente desmontado no modifica otro recorrido',async()=>{
   let complete!:(view:IdentityView)=>void;const onResolved=vi.fn();vi.mocked(identifyPerson).mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));const mounted=await mount({onResolved});vi.useFakeTimers();type();await advance();mounted.unmount();const before=onResolved.mock.calls.length;await act(async()=>{complete(empty());});expect(onResolved).toHaveBeenCalledTimes(before);

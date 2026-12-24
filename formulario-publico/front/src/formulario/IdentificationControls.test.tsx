@@ -91,7 +91,7 @@ describe('Identificación ciudadana conectada al servidor', () => {
   it('el fallback manual no omite nombres obligatorios ni acepta texto de marcado como nombre', async () => {
     mount();await run();await userEvent.click(screen.getByRole('button', {name: 'Revisar RUN'}));await screen.findByRole('textbox', {name: /^Primer nombre/});
     await userEvent.click(screen.getByRole('button', {name: 'Guardar identificación'}));expect(declarePerson).not.toHaveBeenCalled();
-    expect(screen.getByText('Completa Primer nombre.')).toBeTruthy();
+    expect(screen.getByText('Escribe tu primer nombre.')).toBeTruthy();
     await userEvent.type(screen.getByRole('textbox', {name: /^Primer nombre/}), '<script>');
     await userEvent.type(screen.getByRole('textbox', {name: /^Primer apellido/}), 'PRUEBA');
     await userEvent.click(screen.getByRole('button', {name: 'Guardar identificación'}));expect(declarePerson).not.toHaveBeenCalled();
@@ -167,7 +167,7 @@ describe('Identificación ciudadana conectada al servidor', () => {
     expect(await screen.findByRole('textbox', {name: /^Primer nombre/})).toBeTruthy();
     expect(identifyPerson).toHaveBeenCalledWith(journey.id, 'presentador-nna', 'PRESENTADOR');
     expect(screen.queryByRole('textbox', {name: /^RUN/})).toBeNull();
-    expect((screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('radio', {name: 'No lo sé o prefiero no darlo'}) as HTMLInputElement).checked).toBe(true);
   });
   describe('NNA: continuar sin RUN después de revisar un RUN', () => {
     const nnaJourney: Journey = {...journey, tipo: 'NNA', aceptaCanal: false};
@@ -188,19 +188,15 @@ describe('Identificación ciudadana conectada al servidor', () => {
     async function reviewRun() {
       mount({journey: nnaJourney, nna: true});
       expect(await screen.findByRole('textbox', {name: /^Primer nombre/})).toBeTruthy();
-      await userEvent.click(screen.getByRole('radio', {name: 'Sí, quiero ingresarlo'}));
-      await run();await userEvent.click(screen.getByRole('button', {name: 'Revisar mi RUN'}));
+      await userEvent.click(screen.getByRole('radio', {name: 'Sí, quiero darlo'}));
+      await run();await userEvent.click(screen.getByRole('button', {name: 'Revisar RUN'}));
       await waitFor(() => expect(identifyPerson).toHaveBeenLastCalledWith(nnaJourney.id, 'presentador-nna', 'PRESENTADOR', '12345678', '5'));
       // Con antecedentes registrales los nombres no son declarables: el cambio de vista es observable.
       await waitFor(() => expect(screen.queryByRole('textbox', {name: /^Primer nombre/})).toBeNull());
       vi.mocked(resetPerson).mockClear();
     }
-    it('por el botón «Continuar sin RUN»', async () => {
-      await reviewRun();await userEvent.click(screen.getByRole('button', {name: 'Continuar sin RUN'}));
-      await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);
-    });
-    it('por el radio «No sé mi RUN»', async () => {
-      await reviewRun();await userEvent.click(screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}));
+    it('al elegir no darlo', async () => {
+      await reviewRun();await userEvent.click(screen.getByRole('radio', {name: 'No lo sé o prefiero no darlo'}));
       await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);
     });
     it('después de recargar con RUN informado', async () => {
@@ -208,7 +204,7 @@ describe('Identificación ciudadana conectada al servidor', () => {
       mount({journey: nnaJourney, nna: true});
       expect(await screen.findByText(/Ya informaste un RUN/)).toBeTruthy();
       expect(identifyPerson).not.toHaveBeenCalled();expect(screen.queryByRole('textbox', {name: /^Primer nombre/})).toBeNull();
-      await userEvent.click(screen.getByRole('radio', {name: 'No sé mi RUN / continuar sin RUN'}));
+      await userEvent.click(screen.getByRole('radio', {name: 'No lo sé o prefiero no darlo'}));
       await expectDeclarableWithoutRun();expect(resetPerson).toHaveBeenCalledTimes(1);expect(identifyPerson).toHaveBeenCalledTimes(1);
     });
   });
@@ -218,7 +214,7 @@ describe('Identificación ciudadana conectada al servidor', () => {
       identity: {run: '12345678-5', nombres: 'NOMBRE CONTROLADO', apellidos: 'APELLIDO CONTROLADO', nombresComponentes: ['NOMBRE', 'CONTROLADO'], apellidosComponentes: ['APELLIDO', 'CONTROLADO']}}});
     const verified = await screen.findByRole('region', {name: 'Datos verificados con ClaveÚnica'});
     // Valores tal como llegan de la sesión, como texto estático: sin campos editables ni de solo lectura.
-    expect(within(verified).getByText('NOMBRE')).toBeTruthy();expect(within(verified).getByText('CONTROLADO', {selector: '#adult-middle'})).toBeTruthy();
+    expect(within(verified).getByText('NOMBRE')).toBeTruthy();expect(within(verified).getAllByText('CONTROLADO', {selector: 'dd'})).toHaveLength(2);
     expect(within(verified).getByText('12.345.678-5')).toBeTruthy();expect(within(verified).queryAllByRole('textbox')).toHaveLength(0);
     expect(screen.queryByRole('textbox', {name: /^Primer nombre/})).toBeNull();expect(screen.queryByRole('textbox', {name: /^RUN/})).toBeNull();
     expect(identifyPerson).toHaveBeenCalledWith(journey.id, 'presentador-adulto', 'PRESENTADOR');
@@ -291,7 +287,7 @@ describe('Identificación ciudadana conectada al servidor', () => {
   it('no guarda una excepción sin detalle',async()=>{
     const foreign:IdentityView={...empty(),runInformado:false,camposFaltantes:['primerNombre','primerApellido','nacionalidad'],camposObligatorios:['primerNombre','primerApellido','nacionalidad'],valoresDeclarados:{primerNombre:'DECLARADO',primerApellido:'APELLIDO'}};
     vi.mocked(getPerson).mockResolvedValue(foreign);mount();
-    await userEvent.selectOptions(await screen.findByRole('combobox',{name:/^Nacionalidad/}),'__OTRA__');
+    await userEvent.click(await screen.findByRole('combobox',{name:/^Nacionalidad/}));await userEvent.click(screen.getByRole('option',{name:'Otra / situación especial'}));
     await userEvent.click(screen.getByRole('button',{name:'Guardar identificación'}));
     expect(screen.getByText('Selecciona un país o completa Otra / situación especial.')).toBeTruthy();expect(declarePerson).not.toHaveBeenCalled();
   });

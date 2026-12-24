@@ -9,7 +9,7 @@ import type {IdentityField,IdentityView} from '../formulario/api';
 const root=path.resolve(__dirname,'../..');
 export function nodeAssets():PdfAssets{
   const file=(key:FontKey)=>{const [family,weight,...subset]=key.split('-');return path.join(root,'node_modules/@fontsource',family,'files',`${family}-${subset.join('-')}-${weight}-normal.woff`);};
-  return {fonts:Object.fromEntries(FONT_KEYS.map(key=>[key,readFileSync(file(key))])) as unknown as Record<FontKey,Uint8Array>,logoSvg:readFileSync(path.join(root,'src/prototipo/assets/logo.svg'),'utf8')};
+  return {fonts:Object.fromEntries(FONT_KEYS.map(key=>[key,readFileSync(file(key))])) as unknown as Record<FontKey,Uint8Array>,logoSvg:readFileSync(path.join(root,'src/assets/logo.svg'),'utf8')};
 }
 export const b64url=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url');
 export const ID='11111111-1111-4111-8111-111111111111';

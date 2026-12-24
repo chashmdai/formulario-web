@@ -1,12 +1,25 @@
-import {useEffect,useRef,useState} from 'react';
-import type {Attachment} from '../formulario/NnaFlow';
-import {mediaUrl,mediaView} from '../formulario/mediaApi';
-import type {MediaView} from '../formulario/mediaApi';
-import {useDialogFocus} from './useDialogFocus';
-import {Icon} from './FormChrome';
-export function MediaPreview({journey,file,onClose}:{journey:string;file:Attachment;onClose:()=>void}){
- const dialog=useRef<HTMLDialogElement>(null),[view,setView]=useState<MediaView|null>(null),[failed,setFailed]=useState(false);useDialogFocus(dialog);
- useEffect(()=>{const d=dialog.current;d?.showModal();let active=true;void mediaView(journey,file.id).then(v=>{if(active)setView(v);}).catch(()=>{if(active)setFailed(true);});return()=>{active=false;d?.close();};},[journey,file.id]);
- const url=mediaUrl(journey,file.id,true);
- return <dialog ref={dialog} className="dialog media-preview" aria-labelledby="media-preview-title" onCancel={onClose}><div className="dialog-head"><div><span className="mini-tag">Archivo adjunto</span><h2 id="media-preview-title">{file.nombre}</h2></div><button type="button" className="dialog-close" aria-label="Cerrar previsualización" onClick={onClose}><Icon name="x"/></button></div><div className="dialog-body">{!view&&!failed&&<p role="status">Estamos abriendo tu archivo…</p>}{failed&&<p role="alert" className="field-error">La vista previa no está disponible. Puedes descargar el archivo para revisarlo en tu dispositivo.</p>}{view&&!failed&&<>{view.representacion==='IMAGEN_DERIVADA'?<figure><img src={url} alt={'Vista previa de '+file.nombre} onError={()=>setFailed(true)}/><figcaption>{view.original.tipo==='application/pdf'?'Primera página del documento.':'Representación de la imagen.'} El archivo original se conserva completo.</figcaption></figure>:view.representacion==='AUDIO'?<audio controls preload="metadata" src={url} onError={()=>setFailed(true)} aria-label={'Escuchar '+file.nombre}/>:view.representacion==='VIDEO'?<video controls preload="metadata" src={url} onError={()=>setFailed(true)} aria-label={'Reproducir '+file.nombre}/>:<p>Este formato no tiene una vista previa disponible. Puedes descargar el original para revisarlo en tu dispositivo.</p>}</>}</div><div className="dialog-foot"><p>El original y su integridad se mantienen.</p><div className="dialog-buttons"><a className="btn btn-secondary" href={mediaUrl(journey,file.id)} download>Descargar original</a><button type="button" className="btn btn-primary" onClick={onClose}>Volver al formulario</button></div></div></dialog>;
+import { useEffect, useState } from 'react';
+import { mediaUrl, mediaView } from '../formulario/mediaApi';
+import type { MediaView } from '../formulario/mediaApi';
+import type { Attachment } from '../formulario/submission';
+import { Dialogo } from './Dialogo';
+
+function Representacion({ view, url, nombre, onFallo }: { view: MediaView; url: string; nombre: string; onFallo: () => void }) {
+  if (view.representacion === 'IMAGEN_DERIVADA') return <figure className="vista-previa"><img src={url} alt={'Vista previa de ' + nombre} onError={onFallo} /><figcaption className="ayuda">{view.original.tipo === 'application/pdf' ? 'Primera página del documento.' : 'Representación de la imagen.'} El archivo original se conserva completo.</figcaption></figure>;
+  if (view.representacion === 'AUDIO') return <div className="vista-previa"><audio controls preload="metadata" src={url} onError={onFallo} aria-label={'Escuchar ' + nombre} /></div>;
+  if (view.representacion === 'VIDEO') return <div className="vista-previa"><video controls preload="metadata" src={url} onError={onFallo} aria-label={'Reproducir ' + nombre} /></div>;
+  return <p>Este formato no tiene una vista previa disponible. Puedes descargar el original para revisarlo en tu dispositivo.</p>;
+}
+export function MediaPreview({ journey, file, onClose }: { journey: string; file: Attachment; onClose: () => void }) {
+  const [view, setView] = useState<MediaView | null>(null), [fallo, setFallo] = useState(false);
+  useEffect(() => {
+    let vigente = true;
+    void mediaView(journey, file.id).then(v => { if (vigente) setView(v); }).catch(() => { if (vigente) setFallo(true); });
+    return () => { vigente = false; };
+  }, [journey, file.id]);
+  return <Dialogo ancho titulo={file.nombre} cerrar="Cerrar previsualización" onCerrar={onClose} acciones={<><a className="boton boton-secundario" href={mediaUrl(journey, file.id)} download>Descargar original</a><button type="button" className="boton boton-principal" onClick={onClose}>Volver al formulario</button></>}>
+    {!view && !fallo && <p className="estado" role="status"><span className="girando" aria-hidden="true" />Estamos abriendo tu archivo…</p>}
+    {fallo && <p role="alert" className="error">La vista previa no está disponible. Puedes descargar el archivo para revisarlo en tu dispositivo.</p>}
+    {view && !fallo && <Representacion view={view} url={mediaUrl(journey, file.id, true)} nombre={file.nombre} onFallo={() => setFallo(true)} />}
+  </Dialogo>;
 }

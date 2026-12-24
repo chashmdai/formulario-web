@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AntecedentesPage, { NO_DISPONIBLE_TEXTO } from './AntecedentesPage';
@@ -63,12 +63,11 @@ describe('Aporte de antecedentes complementarios', () => {
     const send = screen.getByRole('button', { name: 'Enviar antecedentes' });
     expect((send as HTMLButtonElement).disabled).toBe(true);
     await user.type(screen.getByLabelText(/Tus antecedentes/), '  Adjunto lo solicitado.  ');
-    expect(screen.getByText('26 de 4.000 caracteres')).toBeTruthy();
     expect((send as HTMLButtonElement).disabled).toBe(false);
     await user.click(send);
-    const privacy = await screen.findByRole('dialog');
-    await user.click(within(privacy).getByRole('radio', { name: /^Acepto/ }));
-    await user.click(within(privacy).getByRole('button', { name: 'Continuar' }));
+    expect((await screen.findByRole('button', { name: 'Aceptar y enviar' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole('radio', { name: /^Acepto/ }));
+    await user.click(screen.getByRole('button', { name: 'Aceptar y enviar' }));
     await screen.findByRole('heading', { name: /Recibimos tus antecedentes/ });
     expect(api.aportar).toHaveBeenCalledWith('Adjunto lo solicitado.', 'ADULTO_1');
     expect(screen.getByText(lista.recorrido!)).toBeTruthy();
@@ -83,9 +82,9 @@ describe('Aporte de antecedentes complementarios', () => {
     render(<AntecedentesPage initialSession={{ ...session, authenticated: true }} />);
     await user.type(await screen.findByLabelText(/Tus antecedentes/), 'Texto sintético');
     await user.click(screen.getByRole('button', { name: 'Enviar antecedentes' }));
-    const privacy = await screen.findByRole('dialog');
-    await user.click(within(privacy).getByRole('radio', { name: /^Acepto/ }));
-    await user.click(within(privacy).getByRole('button', { name: 'Continuar' }));
+    expect((await screen.findByRole('button', { name: 'Aceptar y enviar' }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole('radio', { name: /^Acepto/ }));
+    await user.click(screen.getByRole('button', { name: 'Aceptar y enviar' }));
     await waitFor(() => expect(screen.getAllByRole('alert').some(a => a.textContent?.includes('No pudimos enviar tus antecedentes'))).toBe(true));
     expect((screen.getByLabelText(/Tus antecedentes/) as HTMLTextAreaElement).value).toBe('Texto sintético');
     expect(document.body.textContent).not.toMatch(/503|ApiError/);

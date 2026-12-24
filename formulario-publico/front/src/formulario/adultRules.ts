@@ -15,7 +15,13 @@ export function requestDate(now=new Date()):string{
   return ['year','month','day'].map(key=>parts.find(p=>p.type===key)?.value).join('-');
 }
 const narratives=new Set(['relato','entrevista-motivo','consulta-general-detalle','stats-descripcion']);
-const labels:Record<string,string>={motivo:'Motivo principal',tema:'Tipo de consulta','adult-region':'Región','hechos-region':'Región de los hechos','hechos-commune':'Comuna de los hechos',relato:'Relato',publico:'Público al que se dirige',actividad:'Actividad','entrevista-motivo':'Motivo de la entrevista','entrevista-rol':'Perfil de quien solicita','entrevista-rol-otro':'Otro perfil','stats-descripcion':'Información solicitada','consulta-general-detalle':'Consulta general','nombre-organizacion':'Nombre de la organización','tipo-organizacion':'Tipo de organización','relacion-familiar':'Parentesco','relacion':'Tu relación con el NNA',riesgo:'si hay riesgo inminente',organizacion:'si representas a una organización','promocion-region':'Región de la actividad','promocion-commune':'Comuna de la actividad'};
+/** Qué falta, dicho como instrucción. */
+const faltantes: Record<string, string> = {
+  motivo: 'Elige el motivo de tu contacto.', tema: 'Elige qué necesitas consultar.', 'adult-region': 'Elige la región donde vives.', 'hechos-region': 'Elige la región donde ocurren los hechos.',
+  relato: 'Cuéntanos con tus propias palabras.', riesgo: 'Indica si hay riesgo inminente.', relacion: 'Elige tu relación con el niño, niña o adolescente.', 'relacion-familiar': 'Elige el parentesco.',
+  'consulta-general-detalle': 'Escribe lo que necesitas consultar.', 'entrevista-motivo': 'Escribe qué te gustaría tratar en la entrevista.', 'entrevista-rol': 'Elige desde qué ámbito la solicitas.', 'entrevista-rol-otro': 'Escribe desde qué otro ámbito la solicitas.', 'stats-descripcion': 'Escribe qué información necesitas.',
+  organizacion: 'Indica si representas a una organización.', 'tipo-organizacion': 'Elige el tipo de entidad.', 'nombre-organizacion': 'Escribe el nombre de la organización.', actividad: 'Elige la actividad que te interesa.', publico: 'Escribe a quién estaría dirigida la actividad.', 'promocion-region': 'Elige la región de la actividad.', 'promocion-commune': 'Elige la comuna de la actividad.',
+};
 export function adultMaxLength(id:string):number{return narratives.has(id)?5000:500;}
 export function adultRequired(c:FormValues,complete=true):string[]{
   const required=['motivo'];
@@ -48,7 +54,7 @@ export function adultValues(c:FormValues):Record<string,string>{
 }
 export function validateAdult(c:FormValues,complete=true):FormErrors{
   const errors:FormErrors={};
-  for(const id of adultRequired(c,complete))if(!c[id]?.trim())errors[id]=`Completa ${labels[id]||'este campo'}.`;
+  for(const id of adultRequired(c,complete))if(!c[id]?.trim())errors[id]=faltantes[id]??'Completa este campo.';
   if(!['consulta','vulneracion','promocion'].includes(c.motivo||''))errors.motivo='Selecciona el motivo de contacto.';
   if(c.motivo==='consulta'){
     if(c['consulta-confirmada']!=='true')errors['consulta-confirmada']='Revisa y confirma la orientación antes de continuar.';
@@ -78,7 +84,7 @@ export function validateAdult(c:FormValues,complete=true):FormErrors{
   if(c.motivo==='vulneracion'&&c['afectados-modalidad']&&c['afectados-modalidad']!=='individual'){
     if(!groupIndexes(c).length)errors['afectados-grupos']='Agrega al menos un grupo de NNA.';
     for(const id of groupIndexes(c)){
-      const p='grupo-nna-'+id+'-';for(const key of ['nombre','descripcion'])if(!c[p+key]?.trim())errors[p+key]='Completa '+(key==='nombre'?'el nombre o referencia del grupo.':'los antecedentes que permiten contextualizar al grupo.');
+      const p='grupo-nna-'+id+'-';for(const key of ['nombre','descripcion'])if(!c[p+key]?.trim())errors[p+key]=key==='nombre'?'Escribe un nombre o referencia del grupo.':'Escribe los antecedentes que permiten contextualizar al grupo.';
       if(c[p+'cantidad']&&!/^[1-9][0-9]{0,5}$/.test(c[p+'cantidad']))errors[p+'cantidad']='Indica una cantidad aproximada de NNA mayor que cero.';
       const region=c[p+'region'],commune=c[p+'comuna'];if(region&&!regiones[region])errors[p+'region']='Selecciona una región válida.';if(commune&&!(comunas[region]||[]).includes(commune))errors[p+'comuna']='Selecciona una comuna de la región indicada.';
     }

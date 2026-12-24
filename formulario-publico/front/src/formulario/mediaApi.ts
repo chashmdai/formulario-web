@@ -1,5 +1,5 @@
 import {ApiError,csrfFetch,json} from '../api';
-import type {Attachment} from './NnaFlow';
+import type { Attachment } from './submission';
 export interface MediaPolicy{habilitada:boolean;limites:{cantidad:number;total:number;bloque:number;imagen:number;documento:number;audio:number;video:number};formatos:{extension:string;tipo:string;categoria:string;maximo:number}[];deshabilitados:Record<string,string>}
 export interface UploadState{id:string;nombre:string;tamanio:number;sha256:string;recibidos:number;bloque:number;estado:string;error:string|null;bloquesFaltantes:number[];archivo:Attachment|null}
 export interface Manifest{revision:string;archivos:Attachment[]}

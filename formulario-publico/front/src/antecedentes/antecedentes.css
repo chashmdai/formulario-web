@@ -1,17 +1,6 @@
-/* Antecedentes complementarios: reutiliza la página, el papel y los campos del formulario; solo agrega su detalle. */
-/* HV-01: columna flexible de al menos la altura de la pantalla; el contenido crece y el pie queda al fondo sin fijarse. */
-#root:has(>.shell.antecedentes){display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
-#root>.shell.antecedentes{flex:1 0 auto}
-.antecedentes-main{max-width:860px;margin:0 auto 48px}
-.antecedentes-main .paper{margin-bottom:24px}
-.antecedentes-datos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 24px;margin:16px 0}
-.antecedentes-datos div{min-width:0}
-.antecedentes-datos dt{font-size:.875rem;color:var(--subtle)}
-.antecedentes-datos dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere}
-.antecedentes-solicitado{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--surface-muted);border-left:3px solid var(--marca-ciruela);padding:16px 20px;margin:16px 0;line-height:1.6}
-.antecedentes-acciones{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:24px}
-.antecedentes-comprobante h2{display:flex;align-items:center;gap:8px}
-@media print{
-  .site-header,.page-footer,.skip,.hero,.antecedentes-comprobante button{display:none!important}
-  .antecedentes-main{max-width:none;margin:0}
-}
+/* Aporte de antecedentes: reutiliza la etapa, los campos y el comprobante; solo agrega el texto solicitado. */
+.antecedentes > .etapa { max-width: calc(740px + 2 * var(--lateral)); padding-top: clamp(20px, 4vw, 56px); }
+.antecedentes .etapa-titulo h1 { font-size: clamp(2rem, 5vw, 3.3rem); line-height: 1.02; letter-spacing: -.028em; }
+.antecedentes .grupo-titulo h2 { font-size: 1.6rem; }
+.antecedentes-ingreso { justify-items: start; }
+.antecedentes-solicitado { margin: 0; padding: 18px 24px; border-left: 6px solid var(--celeste); background: var(--aviso-fondo); color: var(--aviso-tinta); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1.15rem; }

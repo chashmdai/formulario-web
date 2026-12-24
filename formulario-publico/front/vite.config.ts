@@ -3,7 +3,8 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  build: { assetsInlineLimit: 0 }, // Keep official SVG as same-origin asset compatible with production CSP.
+  // Sin recursos incrustados: la CSP solo admite el mismo origen. El prerender no vuelve a copiar `public/`.
+  build: { assetsInlineLimit: 0, copyPublicDir: !process.argv.includes('--ssr') },
   server: {
     port: 5173,
     strictPort: true,
