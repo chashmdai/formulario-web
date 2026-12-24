@@ -192,14 +192,17 @@ public final class RecepcionFormularioJdbc {
         if(versions==null||versions.isEmpty()||!Set.of("1.0","1.1").containsAll(versions))throw new FalloTecnico(400);
         return reclamarCompletas(limit,versions).stream().map(r->new Reserva(r.reserva(),r.venceEn(),r.intento(),(EntregaFormulario)r.entrega())).toList();
     }
-    /** {@code ANT-1.0} solo se entrega a quien la pide, aunque la función esté apagada (drenaje de lo pendiente). */
+    /**
+     * {@code ANT-1.0} solo se entrega a quien la pide, aunque la función esté apagada (drenaje de lo pendiente). Primero lo que
+     * tiene menos intentos y luego por antigüedad: una entrega que falla una y otra vez no retiene a las que esperan detrás.
+     */
     public List<ReservaCompleta> reclamarCompletas(int limit,Set<String> versions){
         if(versions==null||versions.isEmpty()||!VERSIONES.containsAll(versions))throw new FalloTecnico(400);
         if(limit<1||limit>10)throw new FalloTecnico(400);var control=controles.estado();
         if(!enabled||institutional.isEmpty()||!control.recuperar()||!control.contingencia().equals("NORMAL"))throw new FalloTecnico(503);
         return db.transaction(()->{
             long now=clock.millis();var result=new ArrayList<ReservaCompleta>();
-            var ids=db.sql.queryForList("SELECT id FROM citizen_submission WHERE ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?)) AND ((document_version='1.0' AND ?=TRUE) OR (document_version='1.1' AND ?=TRUE) OR (document_version='ANT-1.0' AND ?=TRUE)) ORDER BY created_ms,id LIMIT ?",String.class,now,now,versions.contains("1.0"),versions.contains("1.1"),versions.contains(EntregaAntecedentes.VERSION),limit*4);
+            var ids=db.sql.queryForList("SELECT id FROM citizen_submission WHERE ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?)) AND ((document_version='1.0' AND ?=TRUE) OR (document_version='1.1' AND ?=TRUE) OR (document_version='ANT-1.0' AND ?=TRUE)) ORDER BY attempts,created_ms,id LIMIT ?",String.class,now,now,versions.contains("1.0"),versions.contains("1.1"),versions.contains(EntregaAntecedentes.VERSION),limit*4);
             for(var id:ids){var lease=UUID.randomUUID();
                 if(db.sql.update("UPDATE citizen_submission SET state='RESERVADA',lease_id=?,lease_until_ms=?,attempts=attempts+1 WHERE id=? AND ((state='PENDIENTE' AND next_attempt_ms<=?) OR (state='RESERVADA' AND lease_until_ms<=?))",lease.toString(),now+300000L,id,now,now)!=1)continue;
                 var row=db.sql.queryForMap("SELECT body,attempts FROM citizen_submission WHERE id=?",id);int attempts=((Number)row.get("attempts")).intValue();
@@ -265,8 +268,11 @@ public final class RecepcionFormularioJdbc {
             var rows=db.sql.queryForList("SELECT state,lease_id,attempts,last_error FROM citizen_submission WHERE id=? FOR UPDATE",id.toString());if(rows.isEmpty())throw new FalloTecnico(404);var row=rows.getFirst();
             if(!lease.toString().equals(row.get("lease_id")))throw new FalloTecnico(409);
             if(!"RESERVADA".equals(row.get("state"))){if(code.equals(row.get("last_error")))return null;throw new FalloTecnico(409);}
-            int n=((Number)row.get("attempts")).intValue();boolean terminal=code.equals("CONTRATO_INVALIDO")||n>=10;
-            db.sql.update("UPDATE citizen_submission SET state=?,last_error=?,next_attempt_ms=?,lease_until_ms=0 WHERE id=?",terminal?"CUARENTENA":"PENDIENTE",code,clock.millis()+Math.min(300000L,1000L<<Math.min(n,9)),id.toString());
+            int n=((Number)row.get("attempts")).intValue();
+            // RECEPTOR_NO_DISPONIBLE habla del receptor y no del documento: una caída larga de SIGER no agota los intentos ni deja
+            // comunicaciones íntegras a la espera de una reposición manual. El tope deja margen a reservas que venzan sin aviso.
+            boolean receptor=code.equals("RECEPTOR_NO_DISPONIBLE"),terminal=code.equals("CONTRATO_INVALIDO")||!receptor&&n>=10;
+            db.sql.update("UPDATE citizen_submission SET state=?,last_error=?,next_attempt_ms=?,lease_until_ms=0,attempts=? WHERE id=?",terminal?"CUARENTENA":"PENDIENTE",code,clock.millis()+Math.min(300000L,1000L<<Math.min(n,9)),receptor?Math.min(n,8):n,id.toString());
             db.event("FORMULARIO_COMPLETO",id.toString(),terminal?"CUARENTENA":"REINTENTO_DIFERIDO");return null;
         });
     }

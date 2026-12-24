@@ -361,6 +361,29 @@ class FormularioCompletoJdbcTest {
         var received=enviar();var r=service.reclamar(1).getFirst();service.fallo(received.id(),r.reserva(),"TRANSITORIO");service.fallo(received.id(),r.reserva(),"TRANSITORIO");
         assertTrue(service.reclamar(1).isEmpty());now.set(now.get().plusSeconds(3));var retry=service.reclamar(1).getFirst();service.fallo(received.id(),retry.reserva(),"CONTRATO_INVALIDO");assertTrue(service.reclamar(1).isEmpty());
     }
+    /** SIGER sin base, sin disco o sin la clave instalada durante horas: al volver recibe todo sin intervención en el Formulario. */
+    @Test void receptorCaidoPorHorasNoPoneEnCuarentenaYConservaElContratoDeIntentos(){
+        var received=enviar();
+        for(int i=0;i<40;i++){
+            var r=service.reclamar(1).getFirst();assertTrue(r.intento()>=1&&r.intento()<=10,"SIGER rechaza un intento fuera de 1..10");
+            service.fallo(received.id(),r.reserva(),"RECEPTOR_NO_DISPONIBLE");service.fallo(received.id(),r.reserva(),"RECEPTOR_NO_DISPONIBLE");
+            assertTrue(service.reclamar(1).isEmpty(),"Respeta la espera");now.set(now.get().plusSeconds(301));
+        }
+        // Una reserva que además vence sin aviso (reinicio de SIGER) tampoco agota los intentos.
+        assertEquals(1,service.reclamar(1).size());now.set(now.get().plusSeconds(301));
+        var last=service.reclamar(1).getFirst();assertTrue(last.intento()<=10);
+        service.confirmar(received.id(),last.reserva(),ack(last.entrega(),institution,"institucion"));
+        assertEquals("REGISTRADA_SIGER",service.consultar(received.id(),session).estado());
+    }
+    @Test void entregaQueFallaRepetidamenteNoRetieneALasPosteriores(){
+        var stuck=enviar();var r=service.reclamar(1).getFirst();service.fallo(stuck.id(),r.reserva(),"RECEPTOR_NO_DISPONIBLE");
+        var later=journeys.iniciar(Tipo.NNA,false,"NNA_LAB_1",other,"192.0.2.77").id();
+        journeys.identificar(later,"presentador-nna",Rol.PRESENTADOR,null,null,other,"192.0.2.77",null);
+        journeys.declarar(later,"presentador-nna",Map.of("primerNombre","OTRA","primerApellido","PERSONA"),other);
+        now.set(now.get().plusSeconds(1));var fresh=service.recibir(UUID.randomUUID(),later,other,datos());
+        now.set(now.get().plusSeconds(301));
+        assertEquals(fresh.id(),service.reclamar(1).getFirst().entrega().id());assertEquals(stuck.id(),service.reclamar(1).getFirst().entrega().id());
+    }
     @Test void adjuntoRealSeRecuperaConIntegridadYSoloPropietarioOReservaActiva(){
         var list=files.reemplazar(journey,session,List.of(texto("respaldo.txt","Contenido sintético")));var file=list.getFirst();
         assertEquals("VALIDADO",file.estado());assertArrayEquals("Contenido sintético".getBytes(StandardCharsets.UTF_8),files.descargar(journey,file.id(),session).contenido());
