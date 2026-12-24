@@ -4,6 +4,11 @@ import java.text.Normalizer;
 
 public final class TextoCanonico {
     private TextoCanonico() {}
+    /**
+     * Sin sustitutos UTF-16 sueltos (p. ej. un emoji cortado). No existen en UTF-8: la base los reemplaza en silencio y la
+     * huella firmada del documento deja de corresponder, por lo que ningún texto custodiado puede contenerlos.
+     */
+    public static boolean completo(String value) {return value.codePoints().noneMatch(cp->Character.getType(cp)==Character.SURROGATE);}
     public static String mensaje(String input) {
         if (input == null || input.length() > 2000) throw new FalloTecnico(400);
         for (int i=0;i<input.length();i++) {

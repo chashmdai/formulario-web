@@ -70,14 +70,23 @@ public final class RecepcionFormularioJdbc {
             String bodyHash=CanonFormulario.huella("CONTENIDO",content,mapper),sourceHash=EntregaFormulario.procedencia(content,mapper);
             var proof=ComprobanteDigital.firmar(new ComprobanteDigital.Contenido("1.0",id,content.recibidaEn(),"CUSTODIA_PUBLICA",bodyHash,sourceHash,"FORMULARIO_PUBLICO_DDN",route.avisoVersion()),keyId,key,mapper);
             var delivery=new EntregaFormulario(content,bodyHash,sourceHash,proof);delivery.validar(trust,mapper);
-            db.sql.update("INSERT INTO citizen_submission(id,journey_id,owner_session,request_hash,body,state,created_ms,next_attempt_ms,document_version) VALUES(?,?,?,?,?,'PENDIENTE',?,?,?)",id.toString(),journey.toString(),session,hash,mapper.writeValueAsString(delivery),clock.millis(),clock.millis(),documentVersion);
-            recorridos.recibida(journey,session);db.event("FORMULARIO_COMPLETO",id.toString(),"CUSTODIA_CONFIRMADA");
-            return new Estado(id,"PENDIENTE_REGISTRO_SIGER",proof,null);
+            return custodiar(id,journey,session,hash,delivery);
         });}catch(DuplicateKeyException conflict){var winner=previa(id,journey,session,hash);if(winner==null)throw new FalloTecnico(409);return winner;}
         catch(FalloTecnico conflict){
             // Cumpleaños alcanzado mientras se esperaba el lock: la custodia se revirtió; se deriva en transacción propia.
             if(conflict.status==RecorridosJdbc.DERIVADO_ADULTO){recorridos.exigirVigenciaNna(journey,session);throw new FalloTecnico(409);}
             if(conflict.status==409){var winner=previa(id,journey,session,hash);if(winner!=null)return winner;}throw conflict;}
+    }
+    /**
+     * Dentro de la transacción de recepción. Solo se confirma a la persona lo que la base devuelve idéntico: la huella firmada
+     * cubre cada carácter y un documento alterado al guardarse no podría leerse, entregarse ni reponerse después.
+     */
+    private Estado custodiar(UUID id,UUID journey,String session,String hash,DocumentoCompleto delivery){
+        String body=mapper.writeValueAsString(delivery);long now=clock.millis();
+        db.sql.update("INSERT INTO citizen_submission(id,journey_id,owner_session,request_hash,body,state,created_ms,next_attempt_ms,document_version) VALUES(?,?,?,?,?,'PENDIENTE',?,?,?)",id.toString(),journey.toString(),session,hash,body,now,now,delivery.version());
+        if(!body.equals(db.sql.queryForObject("SELECT body FROM citizen_submission WHERE id=?",String.class,id.toString())))throw new FalloTecnico(503);
+        recorridos.recibida(journey,session);db.event("FORMULARIO_COMPLETO",id.toString(),"CUSTODIA_CONFIRMADA");
+        return new Estado(id,"PENDIENTE_REGISTRO_SIGER",delivery.custodia(),null);
     }
     private Estado previa(UUID id,UUID journey,String session,String hash){
         var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE id=?",id.toString());if(rows.isEmpty())return null;var row=rows.getFirst();
@@ -113,10 +122,10 @@ public final class RecepcionFormularioJdbc {
             String bodyHash=EntregaAntecedentes.huellaContenido(content,mapper),sourceHash=EntregaAntecedentes.huellaProcedencia(content,mapper);
             var proof=ComprobanteDigital.firmar(new ComprobanteDigital.Contenido("1.0",journey,receivedAt,"CUSTODIA_PUBLICA",bodyHash,sourceHash,"FORMULARIO_PUBLICO_DDN",aviso),keyId,key,mapper);
             var delivery=new EntregaAntecedentes(content,bodyHash,sourceHash,proof);delivery.validar(trust,mapper);
-            db.sql.update("INSERT INTO citizen_submission(id,journey_id,owner_session,request_hash,body,state,created_ms,next_attempt_ms,document_version) VALUES(?,?,?,?,?,'PENDIENTE',?,?,?)",journey.toString(),journey.toString(),session,hash,mapper.writeValueAsString(delivery),clock.millis(),clock.millis(),EntregaAntecedentes.VERSION);
-            recorridos.recibida(journey,session);db.event("FORMULARIO_COMPLETO",journey.toString(),"CUSTODIA_CONFIRMADA");
-            return new Estado(journey,"PENDIENTE_REGISTRO_SIGER",proof,null);
+            return custodiar(journey,journey,session,hash,delivery);
         });}catch(DuplicateKeyException conflict){var winner=previaAntecedente(journey,session,hash);if(winner==null)throw new FalloTecnico(409);return winner;}
+        // Doble envío simultáneo: quien esperó el lock encuentra el recorrido ya RECIBIDO y debe obtener el mismo comprobante.
+        catch(FalloTecnico conflict){if(conflict.status==409){var winner=previaAntecedente(journey,session,hash);if(winner!=null)return winner;}throw conflict;}
     }
     private Estado previaAntecedente(UUID journey,String session,String hash){
         var rows=db.sql.queryForList("SELECT * FROM citizen_submission WHERE journey_id=?",journey.toString());if(rows.isEmpty())return null;var row=rows.getFirst();

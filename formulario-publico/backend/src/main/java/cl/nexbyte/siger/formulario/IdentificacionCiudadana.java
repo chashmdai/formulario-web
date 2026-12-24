@@ -174,7 +174,7 @@ public final class IdentificacionCiudadana {
     public static void validar(String key,String value,Clock clock) { validar(key,value,clock,false); }
     /** @param presentadorAdulto exige más de una inicial en nombres y apellidos de quien presenta sin ClaveÚnica. */
     public static void validar(String key,String value,Clock clock,boolean presentadorAdulto) {
-        if(value.length()>500||value.codePoints().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Atributo inválido");
+        if(value.length()>500||value.codePoints().anyMatch(Character::isISOControl)||!cl.nexbyte.siger.robustez.TextoCanonico.completo(value)) throw new IllegalArgumentException("Atributo inválido");
         if(NOMBRES.contains(key)) {
             if(value.length()>MAX_NOMBRE||!FORMA_NOMBRE.matcher(value).matches()) throw new IllegalArgumentException("Nombre inválido");
             if(presentadorAdulto&&value.codePoints().filter(Character::isLetter).count()<2

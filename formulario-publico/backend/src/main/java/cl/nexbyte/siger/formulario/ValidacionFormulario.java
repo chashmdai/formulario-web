@@ -1,5 +1,6 @@
 package cl.nexbyte.siger.formulario;
 
+import cl.nexbyte.siger.robustez.TextoCanonico;
 import java.util.*;
 import static cl.nexbyte.siger.formulario.IdentificacionCiudadana.*;
 
@@ -14,7 +15,7 @@ public final class ValidacionFormulario {
         validarConReloj(tipo,datos,personas,java.time.Clock.fixed(recibidaEn,java.time.ZoneOffset.UTC));
     }
     private void validarConReloj(Tipo tipo,DatosFormulario datos,List<Persona> personas,java.time.Clock requestClock) {
-        if(tipo==null||datos==null||personas==null)invalid();
+        if(tipo==null||datos==null||personas==null||!textosCompletos(datos))invalid();
         if(tipo!=Tipo.NNA){new ValidacionAdultos(territorio,requestClock).validar(tipo,datos,personas);return;}
         if(!datos.personas().isEmpty()||!datos.instituciones().isEmpty())invalid();
         if(personas.size()!=1||!personas.getFirst().id().equals("presentador-nna")||personas.getFirst().rol()!=Rol.PRESENTADOR||personas.getFirst().autenticada()||!completa(personas.getFirst()))invalid();
@@ -29,6 +30,11 @@ public final class ValidacionFormulario {
         if("true".equals(c.get("nna-extra-contact"))){choice(c,"nna-secondary-method",Set.of("celular","email","social"),true);contact(c,allowed,"nna-secondary");}
         if(!allowed.containsAll(c.keySet()))invalid();
         c.forEach((k,v)->{if(v.length()>(k.equals("nna-story")?5000:500)||v.codePoints().anyMatch(cp->Character.isISOControl(cp)&&cp!='\n'&&cp!='\r'&&cp!='\t'))invalid();});
+    }
+    private static boolean textosCompletos(DatosFormulario datos) {
+        return java.util.stream.Stream.of(datos.campos().values().stream(),datos.personas().stream().flatMap(p->p.detalles().values().stream()),
+                datos.instituciones().stream().flatMap(i->java.util.stream.Stream.of(i.nombre(),i.tipo(),i.rol(),i.region(),i.comuna())))
+            .flatMap(s->s).allMatch(v->v==null||TextoCanonico.completo(v));
     }
     private void geo(Map<String,String> c,String region,String commune){if(!territorio.region(c.get(region))||!territorio.comuna(c.get(region),c.get(commune)))invalid();}
     private static void contact(Map<String,String> c,Set<String> allowed,String prefix){

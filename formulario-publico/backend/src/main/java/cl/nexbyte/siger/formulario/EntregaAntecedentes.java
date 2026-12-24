@@ -26,10 +26,10 @@ public record EntregaAntecedentes(Contenido comunicacion,String sha256,String hu
     public static String huellaContenido(Contenido c,JsonMapper mapper){return CanonFormulario.huella("ANTECEDENTES_CONTENIDO",c,mapper);}
     public static String huellaProcedencia(Contenido c,JsonMapper mapper){return CanonFormulario.huella("ANTECEDENTES_PROCEDENCIA",c.identidad(),mapper);}
 
-    /** Texto del contrato: sin espacios al inicio ni al final y sin controles salvo el salto de línea; largo en puntos de código. */
+    /** Texto del contrato: sin espacios al inicio ni al final, sin controles salvo el salto de línea ni sustitutos sueltos; largo en puntos de código. */
     public static boolean textoValido(String value,int max){
         if(value==null)return false;int n=value.codePointCount(0,value.length());
-        return n>=1&&n<=max&&value.equals(value.strip())&&value.codePoints().noneMatch(c->Character.isISOControl(c)&&c!='\n');
+        return n>=1&&n<=max&&value.equals(value.strip())&&TextoCanonico.completo(value)&&value.codePoints().noneMatch(c->Character.isISOControl(c)&&c!='\n');
     }
     /** RUN del contrato: número sin ceros a la izquierda y dígito verificador en mayúscula, válido por módulo 11. */
     public static boolean runValido(String numero,String dv){

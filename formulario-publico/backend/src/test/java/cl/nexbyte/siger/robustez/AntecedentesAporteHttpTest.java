@@ -65,7 +65,8 @@ class AntecedentesAporteHttpTest {
     static UsernamePasswordAuthenticationToken claveUnica(String numero,String dv){
         var identity=new IdentidadVerificada(numero+"-"+dv,"NOMBRE SINTETICO","APELLIDO SINTETICO",null,null,numero,dv);
         var auth=UsernamePasswordAuthenticationToken.authenticated(identity,null,List.of(new SimpleGrantedAuthority("ROLE_CIUDADANO")));
-        auth.setDetails(EvidenciaAutenticacion.de(identity));return auth;
+        // Un segundo antes: la evidencia nunca es posterior a la recepción aunque el reloj del entorno de prueba se ajuste.
+        auth.setDetails(new EvidenciaAutenticacion(UUID.randomUUID(),Instant.now().minusSeconds(1),EvidenciaAutenticacion.de(identity).identidadHash()));return auth;
     }
     void canje(MockHttpSession session,String value)throws Exception{
         mvc.perform(post("/api/antecedentes/canje").secure(true).session(session).with(csrf()).contentType("application/json").content(mapper.writeValueAsString(Map.of("token",value))))
@@ -147,6 +148,20 @@ class AntecedentesAporteHttpTest {
         }finally{pool.shutdownNow();}
         assertEquals(1,db.sql.queryForObject("SELECT COUNT(*) FROM citizen_submission",Integer.class));
         assertEquals("USADA",db.sql.queryForObject("SELECT estado FROM invitacion_antecedentes WHERE public_id=?",String.class,invitation.toString()));
+    }
+
+    /** Doble clic o reintento de red mientras el primero sigue en curso: mismo comprobante para ambos, nunca un conflicto. */
+    @RepeatedTest(5) void dobleEnvioSimultaneoDeLaMismaSesionDevuelveElMismoComprobante()throws Exception{
+        var auth=claveUnica("11111111","1");var session=new MockHttpSession();canje(session,token);estado(session,auth);
+        int n=4;var gate=new CyclicBarrier(n);var bodies=new HashSet<String>();
+        try(var pool=Executors.newFixedThreadPool(n)){
+            var tasks=new ArrayList<Future<String>>();
+            for(int i=0;i<n;i++)tasks.add(pool.submit(()->{gate.await();return aporte(session,auth,"Envío repetido").andExpect(status().isOk()).andReturn().getResponse().getContentAsString();}));
+            for(var t:tasks)bodies.add(t.get(30,TimeUnit.SECONDS));
+        }
+        assertEquals(1,bodies.size());assertTrue(bodies.iterator().next().contains("ENTREGADA"));
+        assertEquals(1,db.sql.queryForObject("SELECT COUNT(*) FROM citizen_submission",Integer.class));
+        aporte(session,auth,"Otro texto").andExpect(status().isConflict());
     }
 
     @Test void recorridoDeAntecedentesNoAbreLasRutasOrdinarias()throws Exception{
