@@ -116,6 +116,32 @@ class ReceptorTransitorioTest {
   assertEquals(6,t.f.db.sql.queryForObject("SELECT COUNT(*) FROM citizen_submission WHERE content_retired=TRUE",Integer.class));
   long retained=t.f.db.sql.queryForObject("SELECT SUM(OCTET_LENGTH(minimal_receipt)+OCTET_LENGTH(ack)) FROM citizen_submission",Long.class);assertTrue(retained<6*8192);System.out.println("METRICAS_MINIMAS_SINTETICAS comunicaciones=6 bytesRecibos="+retained);
  }
+ private UUID borradorConArchivo(String address,byte[] bytes)throws Exception{
+  t.f.journey=t.f.journeys.iniciar(IdentificacionCiudadana.Tipo.NNA,false,"NNA_TEST_1",t.f.session,address).id();
+  var upload=t.f.upload(bytes);t.f.publish(upload.id());return upload.id();
+ }
+ /** Lote de 20: recorridos vencidos sin bytes (o ya liberados) no pueden ocupar para siempre el lugar de los que sí los tienen. */
+ @Test void borradoresSinArchivosNoImpidenLiberarLosPosteriores()throws Exception{
+  for(int i=0;i<25;i++)t.f.db.sql.update("INSERT INTO citizen_journey(id,owner_session,kind,notice_version,accepted_channel,state,query_count,created_ms,expires_ms) VALUES(?,?,'NNA','TEST',FALSE,?,0,1,?)",UUID.randomUUID().toString(),t.f.session,i%2==0?"BORRADOR":"CANCELADO",(long)i+1);
+  var upload=borradorConArchivo("127.0.0.9",t.f.text());t.f.media.close();assertTrue(t.reserved()>0);
+  app=service(true);t.due();app.ejecutar();
+  assertEquals(0,t.reserved());assertFalse(Files.exists(t.f.store.original(upload)));
+ }
+ /** Un original dañado se conserva e informa, pero no detiene la liberación ni la compactación de los demás. */
+ @Test void archivoDanadoConservaSoloLoSuyoYNoDetieneElMantenimiento()throws Exception{
+  var damaged=borradorConArchivo("127.0.0.9","original dañado".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  var healthy=borradorConArchivo("127.0.0.10",t.f.text());t.f.media.close();
+  var file=t.f.store.original(damaged);Files.delete(file);Files.createSymbolicLink(file,temp.resolve("fuera-del-almacen"));
+  t.f.db.sql.update("UPDATE media_upload SET created_ms=1 WHERE id=?",damaged.toString());
+  var stale=t.f.store.raiz().resolve("incoming/carga-huerfana.part");Files.writeString(stale,"descartable");Files.setLastModifiedTime(stale,java.nio.file.attribute.FileTime.fromMillis(1));
+  app=service(true);var result=app.ejecutar();
+  assertEquals(t.f.text().length,t.f.db.sql.queryForObject("SELECT reserved_bytes FROM media_upload WHERE id=?",Integer.class,healthy.toString()),"La reserva sana se compacta");
+  assertFalse(Files.exists(stale),"Las tareas posteriores se ejecutan");assertEquals(0,result.ciclosAuxiliares());assertTrue(result.conservadas()>0);
+  assertEquals("INCIDENCIA_CONSERVAR",t.f.db.sql.queryForObject("SELECT last_code FROM transient_maintenance WHERE id=1",String.class));
+  t.due();app.ejecutar();
+  assertTrue(t.f.db.sql.queryForObject("SELECT released FROM media_upload WHERE id=?",Boolean.class,healthy.toString()));assertFalse(Files.exists(t.f.store.original(healthy)));
+  assertFalse(t.f.db.sql.queryForObject("SELECT released FROM media_upload WHERE id=?",Boolean.class,damaged.toString()));assertTrue(Files.isSymbolicLink(file),"Lo inesperado no se borra");
+ }
  @Test void presupuestoDeDiscoCierraIngresosNuevosPeroNoConsultaNiIdempotencia()throws Exception{
   receive(false);var allowed=new java.util.concurrent.atomic.AtomicBoolean(false);t.reception.admision(allowed::get);assertFalse(t.reception.disponible());assertEquals("REGISTRADA_SIGER",t.reception.consultar(t.communication,t.f.session).estado());
   t.f.journeys.admision(allowed::get);assertEquals(507,assertThrows(FalloTecnico.class,()->t.f.journeys.iniciar(IdentificacionCiudadana.Tipo.NNA,false,"NNA_TEST_1",t.f.other,"127.0.0.8")).status);

@@ -255,10 +255,24 @@ public final class CicloVidaCustodia {
         checkpoint.accept("FINALIZADA",attachment);
     }
 
-    /** Cancela borradores vencidos con margen adicional. Nunca toca archivos de un recorrido recibido. */
+    /** Una incidencia conserva solo lo suyo: se tratan los demás elementos del lote y se informa al terminar. */
+    private static final class Incidencias {
+        private Exception primera;
+        void anotar(Exception failure){if(primera==null)primera=failure;else if(primera!=failure)primera.addSuppressed(failure);}
+        void informar(String motivo)throws IOException {if(primera!=null)throw new IOException(motivo,primera);}
+    }
+    /**
+     * Cancela borradores vencidos con margen adicional. Nunca toca archivos de un recorrido recibido. Solo elige recorridos
+     * con bytes pendientes: los que no tienen (o ya se liberaron) conservan su estado y llenarían el lote para siempre.
+     */
     public synchronized int abandonar(boolean apply) throws IOException {
-        if(apply) {enabled(); accounting();} int total=0;
-        var rows=db.sql.queryForList("SELECT id FROM citizen_journey j WHERE state IN ('BORRADOR','CANCELADO') AND expires_ms<=? AND NOT EXISTS(SELECT 1 FROM citizen_submission s WHERE s.journey_id=j.id) ORDER BY expires_ms,id LIMIT "+batch,clock.millis()-policy.abandono().toMillis());
+        if(apply) {enabled(); accounting();} int total=0;var incidencias=new Incidencias();
+        var rows=db.sql.queryForList("""
+            SELECT id FROM citizen_journey j WHERE state IN ('BORRADOR','CANCELADO') AND expires_ms<=?
+              AND NOT EXISTS(SELECT 1 FROM citizen_submission s WHERE s.journey_id=j.id)
+              AND (EXISTS(SELECT 1 FROM media_upload u WHERE u.journey_id=j.id AND u.released=FALSE)
+                OR EXISTS(SELECT 1 FROM citizen_attachment a WHERE a.journey_id=j.id AND a.bytes_retired=FALSE))
+            ORDER BY expires_ms,id LIMIT\s"""+batch,clock.millis()-policy.abandono().toMillis());
         for(var row:rows) {
             UUID journey=UUID.fromString(row.get("id").toString());
             try(var exclusive=store.mantenimiento(journey)) {if(exclusive==null)continue;
@@ -274,7 +288,7 @@ public final class CicloVidaCustodia {
                 return null;
             });
             for(var id:ids) retire(id,journey,null,"BORRADOR_VENCIDO");
-            }
+            }catch(IOException|RuntimeException failure){incidencias.anotar(failure);}
         }
         // Cargas retiradas/no incluidas, incluso si otro archivo del mismo recorrido ya fue recibido.
         for(var u:db.sql.queryForList("SELECT id,journey_id FROM media_upload u WHERE released=FALSE AND expires_ms<=? AND NOT EXISTS(SELECT 1 FROM citizen_attachment a WHERE a.id=u.id) AND EXISTS(SELECT 1 FROM citizen_submission s WHERE s.journey_id=u.journey_id) ORDER BY expires_ms,id LIMIT "+batch,clock.millis()-policy.abandono().toMillis())) {
@@ -296,14 +310,15 @@ public final class CicloVidaCustodia {
                 db.sql.update("UPDATE media_upload SET state='EXPIRADO',lease_until_ms=0 WHERE id=?",id.toString());
                 retire(id,journey,null,"CARGA_NO_INCLUIDA");
             }
-            }
+            }catch(IOException|RuntimeException failure){incidencias.anotar(failure);}
         }
+        incidencias.informar("Cargas abandonadas conservadas por incidencia");
         return total;
     }
 
     /** Bloques redundantes: original íntegro primero; ajusta reserva al original + derivada, sin tocar contenido. */
     public synchronized int compactarReservas(boolean apply) throws IOException {
-        if(apply) {enabled(); accounting();} int count=0;
+        if(apply) {enabled(); accounting();} int count=0;var incidencias=new Incidencias();
         for(var u:db.sql.queryForList("SELECT * FROM media_upload WHERE state='VALIDADO' AND released=FALSE AND reserved_bytes>expected_size+COALESCE(preview_size,0) ORDER BY created_ms,id LIMIT "+batch)) {
             UUID id=UUID.fromString(u.get("id").toString());
             try(var exclusive=store.mantenimiento(UUID.fromString(u.get("journey_id").toString()))){if(exclusive==null)continue;
@@ -326,8 +341,9 @@ public final class CicloVidaCustodia {
                 }
                 return null;
             });
-            }
+            }catch(IOException|RuntimeException failure){incidencias.anotar(failure);}
         }
+        incidencias.informar("Reservas conservadas por incidencia");
         return count;
     }
     public void conservar(UUID id, boolean hold) {

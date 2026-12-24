@@ -69,18 +69,26 @@ public final class CustodiaTransitoria implements AutoCloseable {
      }catch(IOException|RuntimeException preserve){blocked++;}
     }
    }
+   boolean incidencia=false;
    if(policy.eliminar()&&!stopped) {
     try(var backup=store.guardia()) {
-     motor.abandonar(true);motor.compactarReservas(true);depurarMetadatosTecnicos();
-     var temporales=store.limpiarIncoming(clock.millis()-Duration.ofHours(24).toMillis(),20);
-     if(temporales.archivos()>0)db.event("TRANSITORIO_TECNICO",clock.instant().toString().substring(0,10),"TEMPORALES_HUERFANOS_RETIRADOS");
-     drafts=1;
+     // Tareas independientes: un archivo dañado en una no puede impedir indefinidamente las siguientes.
+     for(Tarea tarea:List.<Tarea>of(()->motor.abandonar(true),()->motor.compactarReservas(true),this::depurarMetadatosTecnicos,this::limpiarTemporales)) {
+      if(stopped)break;renew(lease);
+      try{tarea.ejecutar();}catch(IOException|RuntimeException preserve){incidencia=true;blocked++;}
+     }
+     if(!incidencia)drafts=1;
     }
    }
-   db.sql.update("UPDATE transient_maintenance SET last_ms=?,last_code=? WHERE id=1 AND lease_id=?",clock.millis(),policy.eliminar()?(blocked>0?"CONSERVADOS_POR_CONTROL":"CORRECTO"):"ELIMINACION_CERRADA",lease.toString());
+   db.sql.update("UPDATE transient_maintenance SET last_ms=?,last_code=? WHERE id=1 AND lease_id=?",clock.millis(),incidencia?"INCIDENCIA_CONSERVAR":policy.eliminar()?(blocked>0?"CONSERVADOS_POR_CONTROL":"CORRECTO"):"ELIMINACION_CERRADA",lease.toString());
    return new Resultado(done,blocked,drafts,!policy.eliminar(),false);
   }catch(IOException|RuntimeException failure) {db.sql.update("UPDATE transient_maintenance SET last_ms=?,last_code='INCIDENCIA_CONSERVAR' WHERE id=1 AND lease_id=?",clock.millis(),lease.toString());return new Resultado(done,blocked+1,drafts,!policy.eliminar(),false);}
   finally {try{if(claimed)db.sql.update("UPDATE transient_maintenance SET lease_until_ms=0,lease_id=NULL WHERE id=1 AND lease_id=?",lease.toString());}finally{running.set(false);if(stopped&&ownStore)try{store.close();}catch(IOException incomplete){throw new IllegalStateException("Cierre pendiente");}}}
+ }
+ private interface Tarea {void ejecutar()throws IOException;}
+ private void limpiarTemporales()throws IOException {
+  var temporales=store.limpiarIncoming(clock.millis()-Duration.ofHours(24).toMillis(),20);
+  if(temporales.archivos()>0)db.event("TRANSITORIO_TECNICO",clock.instant().toString().substring(0,10),"TEMPORALES_HUERFANOS_RETIRADOS");
  }
  private void renew(UUID lease){if(db.sql.update("UPDATE transient_maintenance SET lease_until_ms=? WHERE id=1 AND lease_id=?",clock.millis()+600000,lease.toString())!=1)throw new IllegalStateException("Lease perdido");}
  private void minimizarCompleta(UUID id,UUID journey) {
@@ -135,6 +143,7 @@ public final class CustodiaTransitoria implements AutoCloseable {
   });
  }
  private void depurarMetadatosTecnicos()throws IOException {
+  IOException inesperado=null;
   db.sql.update("UPDATE media_upload SET name='retirado' WHERE released=TRUE AND name<>'retirado' AND journey_id IN (SELECT journey_id FROM citizen_submission WHERE content_retired=TRUE)");
   for(String id:db.sql.queryForList("SELECT j.id FROM citizen_journey j WHERE j.state='MINIMIZADO' AND j.expires_ms<? AND NOT EXISTS(SELECT 1 FROM citizen_submission s WHERE s.journey_id=j.id) ORDER BY j.expires_ms,j.id LIMIT 20",String.class,clock.millis()-draftMetadata.toMillis())) {
    UUID journey=UUID.fromString(id);try(var gate=store.mantenimiento(journey)){if(gate==null)continue;
@@ -150,11 +159,12 @@ public final class CustodiaTransitoria implements AutoCloseable {
      db.sql.update("DELETE FROM citizen_identity_history WHERE journey_id=?",id);db.sql.update("DELETE FROM citizen_person WHERE journey_id=?",id);db.sql.update("DELETE FROM citizen_journey WHERE id=?",id);
      db.event("TRANSITORIO_TECNICO",clock.instant().toString().substring(0,10),"METADATOS_BORRADOR_VENCIDOS");return null;
     });
-   }
+   }catch(IOException|RuntimeException conservar){if(inesperado==null)inesperado=new IOException("Metadatos conservados por incidencia",conservar);}
   }
   db.sql.update("DELETE FROM citizen_abuse_bucket WHERE window_ms<?",clock.millis()-Duration.ofDays(1).toMillis());
   db.sql.update("DELETE FROM media_access WHERE at_ms<? AND attachment_id IN (SELECT id FROM citizen_attachment WHERE bytes_retired=TRUE)",clock.millis()-technicalAudit.toMillis());
   db.sql.update("DELETE FROM operational_event WHERE at_ms<? AND category IN ('MULTIMEDIA','CUSTODIA_TRANSITORIA','ALMACENAMIENTO','TRANSITORIO_TECNICO') AND code NOT IN ('RETIRADA_FINALIZADA','RETIRADA_IRREVERSIBLE_INICIADA','RETIRADA_ACK_72H_INICIADA','PAYLOAD_Y_IDENTIDAD_RETIRADOS','PAYLOAD_HISTORICO_RETIRADO','CONSERVACION_BLOQUEADA','CONSERVACION_DESBLOQUEADA','HOLD_ACTIVO','HOLD_RETIRADO')",clock.millis()-technicalAudit.toMillis());
+  if(inesperado!=null)throw inesperado;
  }
  public void conservar(String queue,UUID id,boolean hold){
   if(queue==null||id==null)throw new IllegalArgumentException("Cola e ID requeridos");

@@ -68,7 +68,8 @@ public final class CargasMultimedia implements AutoCloseable{
  public List<Estado> listar(UUID journey,String session){journeys.consultar(journey,session);return db.sql.queryForList("SELECT id FROM media_upload WHERE journey_id=? AND state NOT IN ('CANCELADO','EXPIRADO') ORDER BY created_ms,id",String.class,journey.toString()).stream().map(id->estado(journey,UUID.fromString(id),session)).toList();}
  public Estado estado(UUID journey,UUID id,String session){try(var lock=store.lectura(journey)){return estadoProtegido(journey,id,session);}catch(IOException fail){throw new FalloTecnico(503);}}
  private Estado estadoProtegido(UUID journey,UUID id,String session){var r=row(journey,id,session,false);var missing=new ArrayList<Integer>();
-  if(!"VALIDADO".equals(r.get("state")))for(var c:db.sql.queryForList("SELECT chunk_index,size_bytes FROM media_chunk WHERE upload_id=? ORDER BY chunk_index",id.toString())){int idx=((Number)c.get("chunk_index")).intValue();try{var file=store.bloque(id,idx);if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=number(c,"size_bytes"))missing.add(idx);}catch(IOException e){missing.add(idx);}}
+  // Solo los estados que aún pueden completarse: consultar una carga ya liberada no debe recrear su directorio de bloques.
+  if(Set.of("RECIBIENDO","REINTENTABLE","ANALIZANDO").contains(r.get("state")))for(var c:db.sql.queryForList("SELECT chunk_index,size_bytes FROM media_chunk WHERE upload_id=? ORDER BY chunk_index",id.toString())){int idx=((Number)c.get("chunk_index")).intValue();try{var file=store.bloque(id,idx);if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)||Files.size(file)!=number(c,"size_bytes"))missing.add(idx);}catch(IOException e){missing.add(idx);}}
   AdjuntosFormulario.Descriptor descriptor="VALIDADO".equals(r.get("state"))?descriptor(r):null;
   return new Estado(id,r.get("name").toString(),number(r,"expected_size"),r.get("expected_sha256").toString(),number(r,"offset_bytes"),policy.bloque(),r.get("state").toString(),(String)r.get("error_code"),List.copyOf(missing),descriptor);
  }
@@ -191,7 +192,10 @@ public final class CargasMultimedia implements AutoCloseable{
   });});
  }
  public record Limpieza(UUID id,String estado,long reservado){}
- /** Recuperación perezosa independiente del mantenimiento de custodia y de la sesión vencida. */
+ /**
+  * Recuperación perezosa independiente del mantenimiento de custodia y de la sesión vencida. Trata cargas de otras personas:
+  * una incidencia ahí se conserva para el saneamiento explícito y nunca impide el ingreso de quien está cargando.
+  */
  private void sanearReservas(){sanear(true,true);}
  public List<Limpieza> sanear(boolean apply){return sanear(apply,false);}
  private boolean inspeccionInterrumpida(Map<String,Object> row){
@@ -220,7 +224,7 @@ public final class CargasMultimedia implements AutoCloseable{
       ORDER BY u.created_ms,u.id
       """+(automatic?" LIMIT 20":""),clock.millis(),clock.millis()-policy.sinProgresoMs(),
       clock.millis()-policy.inactividadMs(),clock.millis());
-  var result=new ArrayList<Limpieza>();
+  var result=new ArrayList<Limpieza>();boolean incidencia=false;
   for(var c:candidates){
    UUID id=uuid(c.get("id")),journey=uuid(c.get("journey_id"));
    if(!apply){result.add(new Limpieza(id,c.get("state").toString(),number(c,"reserved_bytes")));continue;}
@@ -271,8 +275,10 @@ public final class CargasMultimedia implements AutoCloseable{
      if(freed)result.add(new Limpieza(id,c.get("state").toString(),number(c,"reserved_bytes")));
      return null;
     });
-   }catch(IOException e){throw new FalloTecnico(503);}
+   }catch(IOException|RuntimeException e){incidencia=true;}
   }
+  // El operador debe enterarse, pero después de haber tratado las demás.
+  if(incidencia&&!automatic)throw new FalloTecnico(503);
   return List.copyOf(result);
  }
  public record Vista(String version,String origen,AdjuntosFormulario.Descriptor original,String representacion,boolean originalInline,boolean descargable,String huellaDerivada,Long tamanioDerivada){}

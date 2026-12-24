@@ -158,6 +158,25 @@ class DisponibilidadMultimediaTest {
         assertEquals(next.id(),reserve(id,session,512,3).id());
     }
 
+    /** El saneamiento perezoso trata cargas ajenas: un archivo que no se puede borrar no deja sin servicio a los demás. */
+    @Test void cargaAjenaIrrecuperableNoImpideIniciarOtrasNiLiberarLasSiguientes()throws Exception{
+        var stuck=reserve(journey(session,"203.0.113.1"),session,512,1);var next=reserve(journey("b".repeat(64),"203.0.113.2"),"b".repeat(64),512,2);
+        doThrow(new java.io.IOException("Permiso sintético")).when(store).borrarNoRecibido(stuck.id());
+        now.addAndGet(policy.sinProgresoMs()+1);
+        assertNotNull(reserve(journey("c".repeat(64),"203.0.113.3"),"c".repeat(64),512,3));
+        assertFalse(released(stuck.id()));assertTrue(released(next.id()));assertEquals(4096,reserved());
+        // El saneamiento explícito sí informa la incidencia al operador, después de tratar las demás.
+        assertEquals(503,assertThrows(FalloTecnico.class,()->media.sanear(true)).status);
+        doNothing().when(store).borrarNoRecibido(stuck.id());
+        assertEquals(1,media.sanear(true).size());assertTrue(released(stuck.id()));assertEquals(2048,reserved());
+    }
+
+    @Test void consultarUnaCargaLiberadaNoTocaSusBloques()throws Exception{
+        var id=journey(session,"203.0.113.1");var upload=complete(id);media.cancelar(id,upload.id(),session);clearInvocations(store);
+        var view=media.estado(id,upload.id(),session);
+        assertEquals("CANCELADO",view.estado());assertEquals(List.of(),view.bloquesFaltantes());verify(store,never()).bloque(any(),anyInt());
+    }
+
     @Test void falloDeRespuestaTrasExecuteNoLiberaPermisoDelWorker()throws Exception{
         var executor=mock(ExecutorService.class);var pending=new java.util.concurrent.atomic.AtomicReference<Runnable>();
         doAnswer(call->{
@@ -363,8 +382,9 @@ class DisponibilidadMultimediaTest {
         var id=journey(session,"203.0.113.1");var abandoned=reserve(id,session,512,1);
         now.addAndGet(policy.sinProgresoMs());
         doThrow(new IOException("Interrupción sintética")).doNothing().when(store).borrarNoRecibido(abandoned.id());
-        assertEquals(503,assertThrows(FalloTecnico.class,()->reserve(id,session,512,2)).status);
-        assertEquals("EXPIRADO",state(abandoned.id()));assertFalse(released(abandoned.id()));assertEquals(2048,reserved());
+        // La interrupción no rechaza la nueva reserva; la vencida conserva su cuota hasta que se complete el borrado.
+        assertNotNull(reserve(id,session,512,2));
+        assertEquals("EXPIRADO",state(abandoned.id()));assertFalse(released(abandoned.id()));assertEquals(4096,reserved());
         reserve(id,session,512,2);assertTrue(released(abandoned.id()));assertEquals(2048,reserved());
         reserve(id,session,512,2);assertEquals(2048,reserved());
         verify(store,times(2)).borrarNoRecibido(abandoned.id());
