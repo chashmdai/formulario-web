@@ -36,6 +36,12 @@ mvn -B -ntp -f formulario-publico/backend/pom.xml \
 mvn -B -ntp -f formulario-publico/backend/pom.xml -Dtest=NombreClaseTest test      # una clase
 mvn -B -ntp -f formulario-publico/backend/pom.xml '-Dtest=NombreClaseTest#metodo' test
 
+# Misma suite JDBC sobre MySQL 8.4 (obligatoria si cambia SQL, bloqueos o texto custodiado: H2 no los reproduce).
+# Solo admite 127.0.0.1:13306/robust_public_test, que vacía en cada prueba; usar un contenedor desechable.
+ROBUST_DB_URL='jdbc:mysql://127.0.0.1:13306/robust_public_test?sslMode=DISABLED&allowPublicKeyRetrieval=true' \
+ROBUST_DB_USER=... ROBUST_DB_PASSWORD=... ROBUST_DB_MIGRATION_USER=... ROBUST_DB_MIGRATION_PASSWORD=... \
+  mvn -B -ntp -f formulario-publico/backend/pom.xml '-Dtest=cl.nexbyte.siger.robustez.*Test,!Carga*Test' test
+
 # Controles Python sintéticos (los mismos que CI)
 python3 scripts/qa/test_media_archive.py
 python3 scripts/qa/test_media_storage_report.py
@@ -54,7 +60,7 @@ docker build --build-arg SOURCE_REVISION="$(git rev-parse HEAD)" -t formulario-h
 
 - `npm run dev` levanta Vite en localhost y hace proxy de `/api`, `/oauth2`, `/redirect`, `/logout` y `/auth` hacia un backend separado en `127.0.0.1:18080`. No sustituye el origen HTTPS ni los callbacks registrados de ClaveÚnica.
 - El JAR incluye `front/dist`, por lo que el backend debe compilarse **después** de `npm run build` si se desea la UI empaquetada. Las pruebas de frontend y backend leen `contratos/fixtures/`.
-- CI (`.github/workflows/ci.yml`) tiene tres jobs: Linux (React + Maven/H2 + Python), Windows (agente de custodia con `-Pagente-core`, fixtures NTFS/criptografía para contratos 1.0 y 1.1) y Docker (Compose `config`, `caddy adapt` del Caddyfile y build de la imagen).
+- CI (`.github/workflows/ci.yml`) tiene cuatro jobs: Linux (React + Maven/H2 + Python), MySQL 8.4 (paquete `robustez`), Windows (agente de custodia con `-Pagente-core`, fixtures NTFS/criptografía para contratos 1.0 y 1.1) y Docker (Compose `config`, `caddy adapt` del Caddyfile y build de la imagen).
 
 ## Arquitectura
 

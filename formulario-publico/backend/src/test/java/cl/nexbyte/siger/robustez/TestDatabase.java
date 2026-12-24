@@ -13,7 +13,12 @@ final class TestDatabase {
         try(var migration=new BaseJdbc(url,supplied==null?user:System.getenv("ROBUST_DB_MIGRATION_USER"),supplied==null?password:System.getenv("ROBUST_DB_MIGRATION_PASSWORD"),2)){migration.migrate("publico");}
         var db=new BaseJdbc(url,user,password,12);
         if(supplied!=null){
-            db.sql.update("DELETE FROM control_audit");db.sql.update("DELETE FROM public_delivery");db.sql.update("DELETE FROM operational_event");db.sql.update("DELETE FROM external_operation");
+            // Base compartida entre clases: partir siempre vacía (orden de claves foráneas), como la H2 nueva de cada prueba.
+            for(var table:List.of("control_audit","public_delivery","operational_event","external_operation","custody_guarantee","custody_lifecycle","storage_retirement",
+                    "media_access","media_chunk","media_upload","citizen_attachment","citizen_submission","citizen_person","citizen_identity_history","citizen_journey",
+                    "citizen_abuse_bucket","invitacion_antecedentes"))db.sql.update("DELETE FROM "+table);
+            db.sql.update("UPDATE media_capacity SET reserved_bytes=0");
+            db.sql.update("UPDATE transient_maintenance SET lease_id=NULL,lease_until_ms=0,last_ms=0,last_code='CERRADO'");
             db.sql.update("UPDATE operation_control SET revision=0,accept_new=FALSE,pull_enabled=FALSE,contingency='SOLO_CONSULTA'");
         }
         return db;

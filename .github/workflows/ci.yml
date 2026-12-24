@@ -44,6 +44,37 @@ jobs:
           python3 scripts/qa/test_actualizacion_desde_anterior.py
           python3 scripts/qa/test_formulario.py
 
+  # H2 no reproduce los bloqueos de fila ni la codificación de MySQL: interbloqueos y textos alterados solo se ven aquí.
+  mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
+        env:
+          MYSQL_ROOT_PASSWORD: efimera-solo-ci
+          MYSQL_DATABASE: robust_public_test
+        ports: ['127.0.0.1:13306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -pefimera-solo-ci"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Persistencia, colas y concurrencia sobre MySQL 8.4 desechable
+        working-directory: formulario-publico/backend
+        env:
+          ROBUST_DB_URL: jdbc:mysql://127.0.0.1:13306/robust_public_test?sslMode=DISABLED&allowPublicKeyRetrieval=true
+          ROBUST_DB_USER: root
+          ROBUST_DB_PASSWORD: efimera-solo-ci
+          ROBUST_DB_MIGRATION_USER: root
+          ROBUST_DB_MIGRATION_PASSWORD: efimera-solo-ci
+        run: mvn -B -ntp '-Dtest=cl.nexbyte.siger.robustez.*Test,!Carga*Test' test
+
   agente-windows:
     runs-on: windows-2022
     timeout-minutes: 15
