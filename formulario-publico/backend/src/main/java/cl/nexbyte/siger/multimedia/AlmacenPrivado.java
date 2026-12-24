@@ -11,12 +11,28 @@ import java.util.function.LongSupplier;
 public final class AlmacenPrivado implements AutoCloseable{
  public interface Guardia extends AutoCloseable{void close()throws IOException;}
  private final Path root;private final LongSupplier space;private FileChannel backupChannel;private FileLock backupLock;private int writers;private FileChannel instanceChannel;private FileLock instanceLock;
- private static final class Candado {final java.util.concurrent.locks.ReentrantReadWriteLock lock=new java.util.concurrent.locks.ReentrantReadWriteLock(true);int users;}
+ /**
+  * Exclusión por recorrido. Una lectura no pertenece a un hilo: la descarga no bloqueante se abre en el hilo de la petición y
+  * se cierra en el que el contenedor use al terminar, así que cualquiera puede liberarla. La exclusión del mantenimiento sí es
+  * de su hilo, que además puede leer mientras la sostiene; nunca espera, por lo que no hay escritores en cola.
+  */
+ private static final class Candado {
+  private int users,lecturas;private Thread exclusivo;
+  synchronized void leer(){
+   boolean interrumpido=false;
+   while(exclusivo!=null&&exclusivo!=Thread.currentThread())try{wait();}catch(InterruptedException e){interrumpido=true;}
+   lecturas++;if(interrumpido)Thread.currentThread().interrupt();
+  }
+  synchronized void terminarLectura(){if(lecturas<1)throw new IllegalStateException("Guardia inconsistente");lecturas--;}
+  synchronized boolean excluir(){if(lecturas>0||exclusivo!=null)return false;exclusivo=Thread.currentThread();return true;}
+  synchronized void terminarExclusion(){exclusivo=null;notifyAll();}
+ }
  private final java.util.concurrent.ConcurrentHashMap<UUID,Candado> journeyLocks=new java.util.concurrent.ConcurrentHashMap<>();
  private Candado registrar(UUID id){return journeyLocks.compute(id,(k,v)->{if(v==null)v=new Candado();v.users++;return v;});}
  private void soltar(UUID id,Candado e){journeyLocks.compute(id,(k,v)->{if(v!=e||e.users<1)throw new IllegalStateException("Guardia inconsistente");return --e.users==0?null:e;});}
- public Guardia lectura(UUID journey){var e=registrar(journey);e.lock.readLock().lock();return ()->{e.lock.readLock().unlock();soltar(journey,e);};}
- public Guardia mantenimiento(UUID journey){var e=registrar(journey);if(!e.lock.writeLock().tryLock()){soltar(journey,e);return null;}return ()->{e.lock.writeLock().unlock();soltar(journey,e);};}
+ public Guardia lectura(UUID journey){var e=registrar(journey);e.leer();return ()->{e.terminarLectura();soltar(journey,e);};}
+ /** Sin espera: {@code null} si hay una lectura, una descarga u otro mantenimiento en curso. */
+ public Guardia mantenimiento(UUID journey){var e=registrar(journey);if(!e.excluir()){soltar(journey,e);return null;}return ()->{e.terminarExclusion();soltar(journey,e);};}
  public InputStream abrir(UUID journey,Path file)throws IOException{
   var guard=lectura(journey);
   try {var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS);return new FilterInputStream(in){private boolean closed;public void close()throws IOException{if(!closed){closed=true;try{super.close();}finally{guard.close();}}}};}

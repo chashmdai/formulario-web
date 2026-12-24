@@ -101,7 +101,8 @@ public final class TransferenciaPrivada{
   private synchronized void terminar(){
    if(terminada)return;
    terminada=true;
-   try{input.close();}catch(IOException ignored){/* La conexión ya se cancela. */}
+   // Un fallo al cerrar el original no puede propagarse: el contenedor cortaría la respuesta sin enviar lo ya escrito.
+   try{input.close();}catch(IOException|RuntimeException ignored){/* El cuerpo ya se entregó o la conexión se cancela. */}
    finally{permiso.close();async.complete();}
   }
   @Override public void onError(Throwable error){terminar();}
