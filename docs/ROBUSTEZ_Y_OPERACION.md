@@ -34,6 +34,7 @@ API `/operacion/v1/**`: Bearer operacional externo, HTTPS; HTTP únicamente con 
 
 - `GET /control` y `PUT /control`, este último con `If-Match: "revision"`. Ejemplo de cuerpo: `{"aceptarNuevos":false,"recuperar":false,"contingencia":"SOLO_CONSULTA","motivo":"INCIDENTE"}`. Una revisión obsoleta devuelve 412.
 - `GET /controles-historial`, `/eventos?despues=0&limite=100`, `/entregas`, `/entregas-pendientes`, `/externas`, `/resumen`. Metadatos técnicos acotados, sin nombres, RUN ni mensajes. Los eventos usan cursor y límite máximo 200; las listas de pendientes/externas muestran hasta 100 registros.
+- Público, cola activa: `GET /formulario-completo/entregas` (cantidad y antigüedad por estado, versión y último código) y `GET /formulario-completo/entregas-pendientes` (hasta 100, primero la cuarentena, con el `id` y los `attempts` que exige `POST /formulario-completo/entregas/{id}/reintentar`). Solo metadatos técnicos.
 - Público: `POST /entregas/{id}/reintentar` con `{"intentosEsperados":10,"motivo":"RECEPTOR_RECUPERADO"}`; solo cuarentena íntegra, guarda evento. El motivo alternativo es `CORRECCION_ADAPTADOR`.
 - `POST /externas` con `{"id":"UUID","tipo":"NOTIFICACION"}` prepara un registro técnico. `PUT /externas/{id}` recibe `revision`, `estado`, `referenciaProveedor`, `codigo`. No dispara el proveedor. `DESCONOCIDA` solo pasa a `CONFIRMADA` por consulta o a `REQUIERE_REVISION`; no vuelve a `SOLICITADA`.
 

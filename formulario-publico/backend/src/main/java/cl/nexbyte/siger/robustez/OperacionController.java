@@ -25,6 +25,15 @@ public class OperacionController{
     @PutMapping("/externas/{id}") RegistroOperacionesExternas.Operacion transicion(@PathVariable UUID id,@RequestBody Transicion body){return new RegistroOperacionesExternas(db).transicion(id,body.revision(),body.estado(),body.referenciaProveedor(),body.codigo());}
     @GetMapping("/entregas") List<Map<String,Object>> entregas(){return db.sql.queryForList("SELECT state,COUNT(*) total,MIN(created_ms) oldest_ms FROM public_delivery GROUP BY state");}
     @GetMapping("/entregas-pendientes") List<Map<String,Object>> pendientes(){return db.sql.queryForList("SELECT id,state,attempts,next_attempt_ms,lease_until_ms,last_error,created_ms FROM public_delivery WHERE state<>'CONFIRMADA' ORDER BY created_ms,id LIMIT 100");}
+    /** Cola activa del formulario completo (1.0, 1.1 y ANT-1.0): solo metadatos técnicos, nunca contenido, sesión ni huellas. */
+    @GetMapping("/formulario-completo/entregas") ResponseEntity<List<Map<String,Object>>> completas(){
+        return sinCache(db.sql.queryForList("SELECT state,document_version,last_error,COUNT(*) total,MIN(created_ms) oldest_ms FROM citizen_submission GROUP BY state,document_version,last_error ORDER BY state,document_version,last_error"));
+    }
+    /** Lo que falta confirmar, primero la cuarentena; {@code id} y {@code attempts} son los que exige la reposición. */
+    @GetMapping("/formulario-completo/entregas-pendientes") ResponseEntity<List<Map<String,Object>>> completasPendientes(){
+        return sinCache(db.sql.queryForList("SELECT id,document_version,state,attempts,next_attempt_ms,lease_until_ms,last_error,created_ms FROM citizen_submission WHERE state<>'CONFIRMADA' ORDER BY CASE WHEN state='CUARENTENA' THEN 0 ELSE 1 END,created_ms,id LIMIT 100"));
+    }
+    private static <T>ResponseEntity<T> sinCache(T value){return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value);}
     @GetMapping("/externas") List<Map<String,Object>> externas(){return db.sql.queryForList("SELECT id,kind,state,provider_ref,last_code,updated_ms,revision FROM external_operation ORDER BY updated_ms,id LIMIT 100");}
     @GetMapping("/resumen") Map<String,Object> resumen(){
         return Map.of("control",controls.estado(),"eventos",db.sql.queryForObject("SELECT COUNT(*) FROM operational_event",Long.class),
