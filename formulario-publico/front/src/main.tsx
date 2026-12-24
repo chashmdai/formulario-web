@@ -1,10 +1,11 @@
+// Primero la base: las hojas de cada vista se apoyan en ella y la ajustan.
+import './estilos/base.css';
 import { StrictMode } from 'react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { Aplicacion } from './app/Aplicacion';
 import { esperaIngreso } from './app/ingreso';
 import { aplicarPreferencias } from './app/preferencias';
 import { interpretar } from './app/rutas';
-import './estilos/base.css';
 
 aplicarPreferencias();
 const raiz = document.getElementById('root')!, { vista } = interpretar(window.location.pathname, window.location.search);

@@ -1,3 +1,4 @@
+import './estilos/base.css';
 import { renderToString } from 'react-dom/server';
 import { Aplicacion } from './app/Aplicacion';
 

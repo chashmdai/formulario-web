@@ -65,7 +65,7 @@ describe('Recorrido para niños, niñas y adolescentes', () => {
   });
   it('todas las preguntas juntas: mismas respuestas, sin navegación entre etapas', async () => {
     render(<NnaPage />); await userEvent.type(await screen.findByRole('textbox', { name: /^Cuéntanos qué pasó/ }), 'Relato sintético.'); await pulsar('Ver todas las preguntas juntas');
-    await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13'); await userEvent.click(porId('nna-primary-method-unsafe')); expect(screen.queryByRole('button', { name: 'Continuar' })).toBeNull();
+    await escribirNombre(); await userEvent.selectOptions(porId('nna-region'), '13'); await userEvent.click(porId('nna-primary-method-unsafe')); expect(screen.queryByRole('button', { name: 'Continuar' })).toBeNull(); expect(screen.queryByText(/^Paso/)).toBeNull(); await pulsar('Cómo contactarte'); expect(document.activeElement?.textContent).toBe('¿Cómo podemos contactarte?');
     expect(relato().value).toBe('Relato sintético.'); await enviar(); expect(enviado().campos['nna-story']).toBe('Relato sintético.');
   });
 });

@@ -71,12 +71,14 @@ export function Asistente({ nombre, etapas, actual, revision, previo, errores, o
     if (cambio) mostrar(titulos.current.get(actual) ?? null, !juntas || revisando);
   }, [actual, juntas, revisando]);
   const titulo = (id: string) => (elemento: HTMLElement | null) => { if (elemento) titulos.current.set(id, elemento); else titulos.current.delete(id); };
-  const directo = juntas || ultima || desdeRevision;
+  // Con todas las preguntas a la vista, las etapas son atajos a cada parte y no un avance.
+  const directo = juntas || ultima || desdeRevision, completo = juntas && !revisando;
   return <div className={`ancho recorrido${juntas ? ' juntas' : ''}`}>
     <nav className="avance" aria-label="Etapas del formulario">
-      <Ronda total={total} listas={indice} />
-      <p className="avance-cuenta">Paso {indice + 1} de {total}<strong>{nombres[indice]?.corto}</strong></p>
-      <ol>{nombres.map(({ id, corto }, i) => <li key={id}><button type="button" className="avance-etapa" data-hecha={i < indice} aria-current={i === indice ? 'step' : undefined} disabled={ocupado || detenido || i > indice} onClick={() => onIr(id)}>{corto}{i < indice && <>{' '}<span className="solo-lectores">(completada)</span></>}</button></li>)}</ol>
+      {completo ? <p className="avance-cuenta">Todas las preguntas</p> : <><Ronda total={total} listas={indice} />
+        <p className="avance-cuenta">Paso {indice + 1} de {total}<strong>{nombres[indice]?.corto}</strong></p></>}
+      <ol>{nombres.map(({ id, corto }, i) => <li key={id}><button type="button" className="avance-etapa" data-hecha={!completo && i < indice} aria-current={!completo && i === indice ? 'step' : undefined} disabled={ocupado || detenido || (completo ? id === REVISION : i > indice)}
+        onClick={() => { if (completo) mostrar(titulos.current.get(id) ?? null, false); else onIr(id); }}>{corto}{!completo && i < indice && <>{' '}<span className="solo-lectores">(completada)</span></>}</button></li>)}</ol>
     </nav>
     <main id="contenido" tabIndex={-1} aria-busy={ocupado || undefined}>
       <h1 className="solo-lectores">{nombre}</h1>
