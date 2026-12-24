@@ -77,7 +77,7 @@ export default function AdultPage({ modo }: { modo?: 'cu' | 'manual' }) {
     </div> : <main id="contenido" className="ancho" tabIndex={-1}>
       {comprobante ? <ReceiptPanel receipt={comprobante} busy={envio.ocupado} error={envio.error} onDownload={downloadEvidence} onCheck={envio.comprobar} cierre={cu ? <CerrarSesion csrf={csrf}>Cerrar sesión</CerrarSesion> : undefined} />
         : fallo ? <Aviso tono="error"><p>{fallo}</p><div className="aviso-acciones"><button type="button" className="boton boton-secundario boton-chico" onClick={() => { setFallo(''); setIntento(n => n + 1); }}>Reintentar</button></div></Aviso>
-        : cu ? <section className="ingreso"><h1>Ingresa con tu ClaveÚnica</h1><p>Necesitas verificar tu identidad para continuar por este acceso.</p>{session?.loginAvailable ? <ClaveUnicaButton /> : <p role="status">El inicio con ClaveÚnica está temporalmente cerrado.</p>}</section>
+        : cu ? <section className="ingreso"><h1>Ingresa con tu ClaveÚnica</h1><p>Necesitas verificar tu identidad para continuar por este acceso.</p>{session?.loginAvailable ? <div><ClaveUnicaButton /></div> : <p role="status">El inicio con ClaveÚnica está temporalmente cerrado.</p>}</section>
         : apertura || adelantar ? <AccesoAdulto onAceptada={aceptada} /> : <Abriendo>Estamos abriendo tu formulario…</Abriendo>}
     </main>}
     {salida}

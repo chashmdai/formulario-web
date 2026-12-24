@@ -40,7 +40,7 @@ export function AccesoAdulto({ onAceptada, ir = url => window.location.assign(ur
         {error && <Aviso tono="error"><p>{error}</p></Aviso>}
         <h3>Ingresa con tu ClaveÚnica</h3>
         <p>Es el mecanismo oficial del Estado de Chile. Continuarás al sitio oficial de ClaveÚnica, el único lugar donde se ingresa tu contraseña.</p>
-        <ClaveUnicaButton onClick={evento => { evento.preventDefault(); void comenzar('cu'); }} />
+        <div><ClaveUnicaButton onClick={evento => { evento.preventDefault(); void comenzar('cu'); }} /></div>
         <div className="otra-via"><h3>¿No puedes utilizar ClaveÚnica?</h3>
           <p>Podrás identificarte con RUN chileno o, si eres una persona extranjera sin RUN, con los antecedentes de tu documento.</p>
           <button type="button" className="boton boton-secundario" id="use-manual" aria-busy={ocupado === 'manual' || undefined} disabled={!!ocupado} onClick={() => { void comenzar('manual'); }}>{ocupado === 'manual' && <span className="girando" aria-hidden="true" />}No tengo ClaveÚnica</button></div>

@@ -105,7 +105,7 @@ export default function AntecedentesPage({ initialSession }: { initialSession: S
         {fallo && <Aviso tono="error"><p>{fallo}</p><div className="aviso-acciones"><button type="button" className="boton boton-secundario boton-chico" onClick={() => { setFallo(''); setReintento(n => n + 1); }}>Reintentar</button></div></Aviso>}
         {vista?.estado === 'SIN_ENLACE' && <section className="grupo"><div className="grupo-titulo"><h2>Abre el enlace de tu correo</h2><p>Para aportar antecedentes, abre el enlace que recibiste por correo electrónico de la Defensoría de la Niñez.</p></div></section>}
         {vista?.estado === 'REQUIERE_CLAVEUNICA' && <section className="grupo antecedentes-ingreso"><div className="grupo-titulo"><h2>Ingresa con tu ClaveÚnica</h2><p>Para proteger tu información, debes ingresar con la ClaveÚnica de la persona que realizó la presentación. Después verás lo que te solicitamos.</p></div>
-          {initialSession.loginAvailable ? <ClaveUnicaButton /> : <p role="status">El ingreso con ClaveÚnica no está disponible en este momento. Inténtalo más tarde.</p>}</section>}
+          {initialSession.loginAvailable ? <div><ClaveUnicaButton /></div> : <p role="status">El ingreso con ClaveÚnica no está disponible en este momento. Inténtalo más tarde.</p>}</section>}
         {vista?.estado === 'NO_DISPONIBLE' && <section className="grupo"><div className="grupo-titulo"><h2>Enlace no disponible</h2><p role="status">{NO_DISPONIBLE_TEXTO}</p></div></section>}
         {vista?.estado === 'LISTA' && vista.recorrido && <>
           <section className="grupo" aria-labelledby="solicitud-titulo" hidden={aviso}>
