@@ -36,7 +36,7 @@ Para ejecutar Spring dentro de Docker, montar el almacén persistente y ambos di
 
 Inspector: sin red, solo IPC y scratch, 1 CPU, 768 MiB, 32 PIDs, scratch 192 MiB. ClamAV: sin red, 1 CPU, 1536 MiB, 32 PIDs, scratch 320 MiB, un análisis. Mantener definiciones por procedimiento institucional; el worker no descarga actualizaciones ni datos ciudadanos. Revisar versión/edad de firmas y vulnerabilidades de decodificadores antes de habilitar. Los motores y paquetes requieren seguimiento; las imágenes no equivalen a un perfil productivo certificado.
 
-ClamAV: StreamMaxLength 160M, MaxFileSize 150M, MaxScanSize 300M y AlertExceedsMax yes; el Java comprueba esos mínimos y PING al arrancar. Plazos Java de AV/inspector 90/75 s, lease de análisis 180 s y polling ciudadano acotado. Un fallo intermedio conserva la carga como reintentable o la rechaza; jamás publica un archivo no analizado.
+ClamAV: StreamMaxLength 160M, MaxFileSize 150M, MaxScanSize 300M y AlertExceedsMax yes; el Java comprueba esos mínimos y PING al arrancar. Plazos Java de AV/inspector 90/75 s, lease de análisis 180 s y polling ciudadano acotado. Un fallo intermedio conserva la carga como reintentable o la rechaza; jamás publica un archivo no analizado. Hay un solo análisis a la vez y hasta 8 en espera (desde 2026-12-24; antes el segundo recibía 429 y la persona debía reanudar a mano); con la cola llena responde 429. El lease de 180 s cuenta desde que el análisis empieza. `GET /operacion/multimedia` informa `analisisActivos` y `analisisEnEspera`.
 
 ## Proxy, Spring, MySQL y capacidad
 

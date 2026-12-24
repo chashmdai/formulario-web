@@ -18,13 +18,17 @@ public final class CargasMultimedia implements AutoCloseable{
  public record Manifest(List<UUID> ids,String base){}
  public record Lote(String revision,List<AdjuntosFormulario.Descriptor> archivos){}
  private final BaseJdbc db;private final RecorridosJdbc journeys;private final AlmacenPrivado store;private final PoliticaMultimedia policy;private final Antivirus scanner;private final Inspector inspector;private final Clock clock;private final JsonMapper mapper;
- private final Set<UUID> running=ConcurrentHashMap.newKeySet();
- private final Semaphore analyzing=new Semaphore(1);
+ /** Análisis que esperan turno además del que corre: uno solo a la vez por capacidad del inspector, sin rechazar a los demás. */
+ static final int COLA_ANALISIS=8;
+ private static final long LEASE_ANALISIS_MS=180000;
+ /** Carga aceptada para análisis (en curso o en espera) y el lease de su trabajo: solo ese trabajo retira su marca. */
+ private final ConcurrentMap<UUID,UUID> running=new ConcurrentHashMap<>();
+ private final Semaphore analyzing=new Semaphore(1+COLA_ANALISIS);
  private final ExecutorService executor;
  public CargasMultimedia(BaseJdbc db,RecorridosJdbc journeys,AlmacenPrivado store,PoliticaMultimedia policy,
          Antivirus scanner,Inspector inspector,Clock clock,JsonMapper mapper){
   this(db,journeys,store,policy,scanner,inspector,clock,mapper,
-      new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1),r->{
+      new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(1+COLA_ANALISIS),r->{
        var t=new Thread(r,"multimedia-inspeccion");t.setDaemon(true);return t;
       },new ThreadPoolExecutor.AbortPolicy()));
  }
@@ -118,31 +122,27 @@ public final class CargasMultimedia implements AutoCloseable{
    }finally{terminar();}
   }
   private void terminar(){
-   running.remove(id);analyzing.release();
+   running.remove(id,lease);analyzing.release();
    try{liberarCancelado(id);}catch(RuntimeException retained){/* Reintentar mediante saneamiento. */}
   }
  }
  public Estado finalizar(UUID journey,UUID id,String session){
-  var before=row(journey,id,session,false);
-  if("VALIDADO".equals(before.get("state")))return estado(journey,id,session);
-  if("ANALIZANDO".equals(before.get("state"))&&number(before,"lease_until_ms")>clock.millis())
-   return estado(journey,id,session);
+  if(resueltaOEnAnalisis(id,row(journey,id,session,false)))return estado(journey,id,session);
   if(!analyzing.tryAcquire())throw new FalloTecnico(429);
   var lease=UUID.randomUUID();var trabajo=new TrabajoAnalisis(journey,id,session,lease);
   try{
-   guard(journey,()->db.transaction(()->{
+   boolean aceptado=guard(journey,()->db.transaction(()->{
     journeys.bloquearBorrador(journey,session);var r=row(journey,id,session,true);
+    if(resueltaOEnAnalisis(id,r))return false; // Otra petición de la misma carga llegó primero.
     if(number(r,"expires_ms")<=clock.millis()
         ||!Set.of("RECIBIENDO","REINTENTABLE","ANALIZANDO").contains(r.get("state"))
-        ||"ANALIZANDO".equals(r.get("state"))&&number(r,"lease_until_ms")>clock.millis()
         ||number(r,"offset_bytes")!=number(r,"expected_size")
         ||!estado(journey,id,session).bloquesFaltantes().isEmpty())throw new FalloTecnico(409);
     db.sql.update("""
         UPDATE media_upload SET state='ANALIZANDO',lease_id=?,lease_until_ms=?,error_code=NULL WHERE id=?
-        """,lease.toString(),clock.millis()+180000,id.toString());return null;
+        """,lease.toString(),clock.millis()+LEASE_ANALISIS_MS,id.toString());return true;
    }));
-   running.add(id);
-   executor.execute(trabajo);
+   if(aceptado){running.put(id,lease);executor.execute(trabajo);}else trabajo.descartar();
   }catch(RuntimeException|Error e){
    try{trabajo.descartar();}catch(RuntimeException retained){e.addSuppressed(retained);}
    throw e;
@@ -150,10 +150,17 @@ public final class CargasMultimedia implements AutoCloseable{
   // Un fallo al construir la respuesta no cancela el trabajo ya aceptado ni libera su permiso.
   return estado(journey,id,session);
  }
+ /** En espera el lease puede vencer sin que el trabajo se haya perdido: mientras este proceso lo conserve, sigue en análisis. */
+ private boolean resueltaOEnAnalisis(UUID id,Map<String,Object> r){
+  return "VALIDADO".equals(r.get("state"))||"ANALIZANDO".equals(r.get("state"))
+      &&(running.containsKey(id)||number(r,"lease_until_ms")>clock.millis());
+ }
  private void analizar(UUID journey,UUID id,String session,UUID lease){
   String phase="ENSAMBLAR";try(var route=store.lectura(journey);var lock=store.guardia()){
    var r=row(journey,id,session,false);
-   if(!"ANALIZANDO".equals(r.get("state"))||!lease.toString().equals(r.get("lease_id")))return;
+   // El plazo cuenta desde que el análisis empieza de verdad, no desde que entró a la cola.
+   if(db.sql.update("UPDATE media_upload SET lease_until_ms=? WHERE id=? AND lease_id=? AND state='ANALIZANDO'",
+       clock.millis()+LEASE_ANALISIS_MS,id.toString(),lease.toString())!=1)return;
    var file=store.ensamblar(id,number(r,"expected_size"),policy.bloque());if(Files.size(file)!=number(r,"expected_size")||!AlmacenPrivado.huella(file).equals(r.get("expected_sha256")))throw new IllegalArgumentException("Integridad completa inválida");
    phase="ANTIVIRUS";if(!scanner.limpio(file))throw new IllegalArgumentException("Archivo rechazado");phase="INSPECTOR";var result=inspector.examinar(file,policy.formato(r.get("name").toString()));
    if(!policy.formato(r.get("name").toString()).tipo().equals(result.tipo()))throw new IllegalArgumentException("Tipo distinto");String pngHash=null;long pngSize=0;
@@ -163,7 +170,7 @@ public final class CargasMultimedia implements AutoCloseable{
    try{store.borrarBloques(id);}catch(IOException retained){/* Un temporal retenido no cambia la validez del original. */}
   }catch(Exception failure){db.event("MULTIMEDIA",id.toString(),"FALLO_"+phase+"_"+failure.getClass().getSimpleName());String state=failure instanceof IllegalArgumentException?"RECHAZADO":"REINTENTABLE";db.sql.update("UPDATE media_upload SET state=?,error_code=?,lease_until_ms=0 WHERE id=? AND lease_id=? AND state='ANALIZANDO'",state,state.equals("RECHAZADO")?"CONTENIDO_NO_ADMITIDO":"INSPECCION_NO_DISPONIBLE",id.toString(),lease.toString());}
  }
- public void cancelar(UUID journey,UUID id,String session){guard(journey,()->db.transaction(()->{journeys.bloquearBorrador(journey,session);var r=row(journey,id,session,true);if(db.sql.queryForObject("SELECT COUNT(*) FROM citizen_attachment WHERE id=? AND journey_id=?",Integer.class,id.toString(),journey.toString())>0)throw new FalloTecnico(409);if("EXPIRADO".equals(r.get("state")))throw new FalloTecnico(409);db.sql.update("UPDATE media_upload SET state='CANCELADO',lease_until_ms=0,expires_ms=? WHERE id=?",clock.millis(),id.toString());db.event("MULTIMEDIA",id.toString(),"CARGA_CANCELADA");return null;}));if(!running.contains(id))liberarCancelado(id);}
+ public void cancelar(UUID journey,UUID id,String session){guard(journey,()->db.transaction(()->{journeys.bloquearBorrador(journey,session);var r=row(journey,id,session,true);if(db.sql.queryForObject("SELECT COUNT(*) FROM citizen_attachment WHERE id=? AND journey_id=?",Integer.class,id.toString(),journey.toString())>0)throw new FalloTecnico(409);if("EXPIRADO".equals(r.get("state")))throw new FalloTecnico(409);db.sql.update("UPDATE media_upload SET state='CANCELADO',lease_until_ms=0,expires_ms=? WHERE id=?",clock.millis(),id.toString());db.event("MULTIMEDIA",id.toString(),"CARGA_CANCELADA");return null;}));if(!running.containsKey(id))liberarCancelado(id);}
  private void liberarCancelado(UUID id){var owners=db.sql.queryForList("SELECT journey_id FROM media_upload WHERE id=?",String.class,id.toString());if(owners.isEmpty())return;UUID journey=UUID.fromString(owners.getFirst());guard(journey,()->{
   var rows=db.sql.queryForList("SELECT state,released FROM media_upload WHERE id=?",id.toString());if(rows.isEmpty()||!"CANCELADO".equals(rows.getFirst().get("state"))||Boolean.TRUE.equals(rows.getFirst().get("released")))return null;
   if(db.sql.queryForObject("SELECT COUNT(*) FROM citizen_attachment WHERE id=?",Integer.class,id.toString())>0)throw new FalloTecnico(409);
@@ -230,7 +237,7 @@ public final class CargasMultimedia implements AutoCloseable{
    if(!apply){result.add(new Limpieza(id,c.get("state").toString(),number(c,"reserved_bytes")));continue;}
    // Exclusión con recepción, bloques e inspección; un worker vivo conserva sus archivos aun tras vencer el lease.
    try(var route=store.mantenimiento(journey)){
-    if(route==null||running.contains(id))continue;
+    if(route==null||running.containsKey(id))continue;
     guard(journey,()->{
      boolean marked=db.transaction(()->{
       var owners=db.sql.queryForList("SELECT state FROM citizen_journey WHERE id=? FOR UPDATE",journey.toString());
@@ -293,7 +300,7 @@ public final class CargasMultimedia implements AutoCloseable{
   if(view.representacion().equals("IMAGEN_DERIVADA")){try{var p=store.derivada(id);store.verificar(p,view.tamanioDerivada(),view.huellaDerivada());return new RecursoPrivado("vista-"+id+".png",view.tamanioDerivada(),view.huellaDerivada(),"image/png",()->store.abrir(journey,p));}catch(IOException e){throw new FalloTecnico(503);}}
   if(view.originalInline())return files.recurso(journey,id,session);throw new FalloTecnico(415);
  }
- public Map<String,Object> capacidad(){return Map.of("reservados",db.sql.queryForObject("SELECT reserved_bytes FROM media_capacity WHERE id=1",Long.class),"limite",policy.global(),"libresFilesystem",store.espacio(),"minimoLibre",policy.libreMinimo(),"analisisActivos",1-analyzing.availablePermits(),"alertaCuota",db.sql.queryForObject("SELECT reserved_bytes FROM media_capacity WHERE id=1",Long.class)>=policy.global()*8/10,"alertaEspacio",store.espacio()<policy.libreMinimo()+2*policy.video());}
+ public Map<String,Object> capacidad(){int aceptados=1+COLA_ANALISIS-analyzing.availablePermits();return Map.of("reservados",db.sql.queryForObject("SELECT reserved_bytes FROM media_capacity WHERE id=1",Long.class),"limite",policy.global(),"libresFilesystem",store.espacio(),"minimoLibre",policy.libreMinimo(),"analisisActivos",Math.min(1,aceptados),"analisisEnEspera",Math.max(0,aceptados-1),"alertaCuota",db.sql.queryForObject("SELECT reserved_bytes FROM media_capacity WHERE id=1",Long.class)>=policy.global()*8/10,"alertaEspacio",store.espacio()<policy.libreMinimo()+2*policy.video());}
  public void close(){
   for(var pending:executor.shutdownNow())if(pending instanceof TrabajoAnalisis trabajo)trabajo.descartar();
   try{

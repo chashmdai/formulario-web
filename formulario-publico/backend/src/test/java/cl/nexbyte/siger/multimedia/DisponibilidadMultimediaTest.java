@@ -192,11 +192,48 @@ class DisponibilidadMultimediaTest {
         now.addAndGet(180001); // Aunque venza el lease, un worker vivo conserva su reserva.
         var second=reserve(id,session,1,2);
         assertFalse(released(upload.id()));verify(store,never()).borrarNoRecibido(upload.id());
-        assertEquals(429,assertThrows(FalloTecnico.class,()->media.finalizar(id,second.id(),session)).status);
+        // Repetir la finalización con el lease vencido devuelve el análisis en curso y no encola otro.
+        var once=pending.get();assertEquals("ANALIZANDO",media.finalizar(id,upload.id(),session).estado());assertSame(once,pending.get());
+        assertEquals(409,assertThrows(FalloTecnico.class,()->media.finalizar(id,second.id(),session)).status);
+        assertEquals(1,media.capacidad().get("analisisActivos"));assertEquals(0,media.capacidad().get("analisisEnEspera"));
         pending.get().run();assertEquals(0,media.capacidad().get("analisisActivos"));
         assertEquals("VALIDADO",state(upload.id()));
         assertEquals(409,assertThrows(FalloTecnico.class,()->media.finalizar(id,second.id(),session)).status);
         assertEquals(0,media.capacidad().get("analisisActivos"));
+    }
+
+    @Test void colaDeAnalisisAcotadaRechazaSoloAlLlenarseYSeVaciaEnOrden()throws Exception{
+        var executor=mock(ExecutorService.class);var jobs=new ArrayList<Runnable>();
+        doAnswer(call->{jobs.add(call.getArgument(0));return null;}).when(executor).execute(any());when(executor.awaitTermination(anyLong(),any())).thenReturn(true);
+        media.close();media=service(new PoliticaMultimedia(12,1024,512,512,512,512,512,1<<20,0,3600000,1<<19,64,900000),executor);
+        int limit=1+CargasMultimedia.COLA_ANALISIS;var journeys=new ArrayList<UUID>();var uploads=new ArrayList<UUID>();
+        for(int i=0;i<=limit;i++){journeys.add(journey(session,"203.0.113."+(i+1)));uploads.add(complete(journeys.get(i)).id());}
+        for(int i=0;i<limit;i++)assertEquals("ANALIZANDO",media.finalizar(journeys.get(i),uploads.get(i),session).estado());
+        assertEquals(CargasMultimedia.COLA_ANALISIS,media.capacidad().get("analisisEnEspera"));
+        assertEquals(429,assertThrows(FalloTecnico.class,()->media.finalizar(journeys.get(limit),uploads.get(limit),session)).status);
+        assertEquals("RECIBIENDO",state(uploads.get(limit)),"La carga rechazada puede finalizarse después");
+        // Espera más larga que el lease: el saneamiento no la da por interrumpida y el plazo empieza con el análisis.
+        now.addAndGet(600000);reserve(journeys.get(limit),session,1,77);assertEquals("ANALIZANDO",state(uploads.get(limit-1)));
+        for(var job:List.copyOf(jobs))job.run();
+        for(int i=0;i<limit;i++)assertEquals("VALIDADO",state(uploads.get(i)));
+        assertEquals(0,media.capacidad().get("analisisActivos"));
+        media.finalizar(journeys.get(limit),uploads.get(limit),session);assertEquals(limit+1,jobs.size());
+    }
+
+    @Test void finalizacionesSimultaneasDeLaMismaCargaEncolanUnSoloAnalisis()throws Exception{
+        var executor=mock(ExecutorService.class);var jobs=new ConcurrentLinkedQueue<Runnable>();
+        doAnswer(call->{jobs.add(call.getArgument(0));return null;}).when(executor).execute(any());when(executor.awaitTermination(anyLong(),any())).thenReturn(true);
+        media.close();media=service(policy,executor);
+        var id=journey(session,"203.0.113.1");var upload=complete(id);int n=6;var gate=new CyclicBarrier(n);
+        try(var pool=Executors.newFixedThreadPool(n)){
+            var tasks=new ArrayList<Future<String>>();
+            for(int i=0;i<n;i++)tasks.add(pool.submit(()->{gate.await();return media.finalizar(id,upload.id(),session).estado();}));
+            for(var t:tasks)assertEquals("ANALIZANDO",t.get(10,TimeUnit.SECONDS));
+        }
+        assertEquals(1,jobs.size());assertEquals(1,media.capacidad().get("analisisActivos"));assertEquals(0,media.capacidad().get("analisisEnEspera"));
+        // La marca del trabajo vigente sobrevive a las peticiones repetidas: cancelar no borra bajo el análisis.
+        media.cancelar(id,upload.id(),session);verify(store,never()).borrarNoRecibido(upload.id());
+        jobs.peek().run();verify(store).borrarNoRecibido(upload.id());assertTrue(released(upload.id()));
     }
 
     @Test void rechazoDeExecutorDevuelvePermisoYDejaCargaReintentable()throws Exception{
