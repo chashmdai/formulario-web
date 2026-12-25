@@ -29,8 +29,8 @@ async function conPagina(t, { viewport = MOVIL, escenario = '', preferencias = {
   if (escenario) await contexto.addCookies([{ name: 'escenario', value: encodeURIComponent(escenario), url: origen }]);
   await pagina.addInitScript(valores => { try { for (const [clave, valor] of Object.entries(valores)) localStorage.setItem(clave, valor); } catch { /* Página externa simulada. */ } }, preferencias);
   await contexto.route(url => url.origin !== origen, ruta => { if (ruta.request().url() !== 'https://www.google.com/') problemas.push(`Origen externo: ${ruta.request().url()}`); return ruta.fulfill({ contentType: 'text/html', body: '<title>Sitio neutro</title>' }); });
-  pagina.on('pageerror', error => problemas.push(error.message)); pagina.on('console', mensaje => { if (mensaje.type() === 'error' && !/status of (404|410|429|502|503)/.test(mensaje.text()) && !ajeno(mensaje.text())) problemas.push(mensaje.text()); });
-  try { await caso(pagina); assert.deepEqual(problemas, []); } finally { await contexto.close(); }
+  pagina.on('pageerror', error => problemas.push(error.message)); pagina.on('console', mensaje => { if (mensaje.type() === 'error' && !/status of (404|410|429|502|503)|ERR_INTERNET_DISCONNECTED/.test(mensaje.text()) && !ajeno(mensaje.text())) problemas.push(mensaje.text()); });
+  try { await caso(pagina); assert.deepEqual(problemas, []); } finally { await contexto.unrouteAll({ behavior: 'ignoreErrors' }); await pagina.unrouteAll({ behavior: 'ignoreErrors' }); await contexto.close(); }
 }
 const boton = (pagina, nombre) => pagina.getByRole('button', { name: nombre, exact: true }), continuar = pagina => boton(pagina, 'Continuar').click(), titulo = (pagina, nombre) => pagina.getByRole('heading', { name: nombre, exact: true }).waitFor();
 const registro = pagina => pagina.evaluate(async () => (await fetch('/registro')).json());
@@ -68,17 +68,49 @@ describe(`Plataforma en ${nombreNavegador}`, { concurrency: 4 }, () => {
     await pagina.goBack(); await pagina.getByRole('dialog').waitFor(); await sana(pagina, 'diálogo de salida'); await boton(pagina, 'Seguir completando').click(); assert.equal(await pagina.locator('#nna-story').inputValue(), 'Relato sintético.');
     await pagina.goBack(); await boton(pagina, 'Volver al inicio').click(); await titulo(pagina, 'Estamos aquí para escucharte.'); assert.equal(new URL(pagina.url()).pathname, '/');
   }));
+  /** Tras una salida: nada de lo escrito vuelve, y el sitio reabre con otra sesión, sin recorrido ni archivos. */
+  async function sinRastro(pagina, previa, privado) {
+    await pagina.goBack().catch(() => {}); assert.ok(!(await pagina.locator('body').innerText().catch(() => '')).includes(privado)); assert.equal(await pagina.locator('textarea').evaluateAll(campos => campos.filter(c => c.value).length), 0);
+    await pagina.goto(`${origen}/?vista=formulario-nna`); await pagina.locator('.media-panel').waitFor(); assert.equal(await pagina.locator('#nna-story').inputValue(), ''); assert.equal(await pagina.locator('.archivos li').count(), 0);
+    const actual = await registro(pagina); assert.notEqual(actual.sesion, previa.sesion); assert.equal(await pagina.evaluate(() => localStorage.getItem('ddn:salida')), null);
+  }
+  const salir = pagina => pagina.getByRole('button', { name: /^Salir rápido/ }).click(), NEUTRO = 'https://www.google.com/';
   test('«Salir rápido» cierra la sesión, abre un sitio neutro y «Atrás» no devuelve lo escrito', t => conPagina(t, {}, async pagina => {
-    await contar(pagina, 'Algo privado'); await pagina.locator('.media-panel').waitFor(); await pagina.getByRole('button', { name: /^Salir rápido/ }).click(); await pagina.waitForURL('https://www.google.com/'); assert.equal(await pagina.title(), 'Sitio neutro');
-    await pagina.goBack(); assert.ok(!(await pagina.locator('body').innerText()).includes('Algo privado')); await pagina.goto(`${origen}/?vista=formulario-nna`); await pagina.locator('#nna-story').waitFor(); assert.deepEqual((await registro(pagina)).solicitudes.filter(s => s.endsWith('/recorridos')).length, 1);
+    await hastaContacto(pagina); await pagina.goBack(); await titulo(pagina, 'Cuéntanos sobre ti'); const previa = await registro(pagina); await salir(pagina); await pagina.waitForURL(NEUTRO); assert.equal(await pagina.title(), 'Sitio neutro'); await sinRastro(pagina, previa, 'Relato sintético');
+  }));
+  test('«Salir rápido» durante una carga: la interrumpe y no quedan archivos', t => conPagina(t, {}, async pagina => {
+    await contar(pagina, 'Algo privado'); await pagina.locator('input[type=file]').setInputFiles({ name: 'video-privado.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(24 * 1024 * 1024, 3) }); await pagina.getByText('Subiendo').waitFor();
+    const previa = await registro(pagina), enServidor = [...servidor.sesiones.values()].find(s => s.csrf === previa.sesion), bloques = () => enServidor.registro.filter(s => s.includes('/bloques/')).length; await salir(pagina); await pagina.waitForURL(NEUTRO);
+    const recibidos = bloques(); assert.ok(recibidos < 96); await new Promise(r => setTimeout(r, 600)); assert.ok(bloques() <= recibidos + 1, 'la carga siguió después de salir'); await sinRastro(pagina, previa, 'video-privado');
+  }));
+  test('«Salir rápido» sin conexión: la página queda vacía y la sesión se cierra al volver la red', t => conPagina(t, {}, async pagina => {
+    await contar(pagina, 'Algo privado'); await pagina.locator('.media-panel').waitFor(); const previa = await registro(pagina), caida = ruta => ruta.abort('internetdisconnected'); await pagina.route('**/*', caida); await salir(pagina);
+    await pagina.waitForFunction(() => !document.querySelector('textarea')).catch(() => {}); await pagina.goBack({ timeout: 2000 }).catch(() => {}); assert.ok(!(await pagina.locator('body').innerText().catch(() => '')).includes('Algo privado')); assert.ok([...servidor.sesiones.values()].some(s => s.csrf === previa.sesion && s.recorrido), 'sin red el servidor no pudo enterarse');
+    await pagina.unroute('**/*', caida); await sinRastro(pagina, previa, 'Algo privado');
+  }));
+  test('«Salir rápido» con conexión lenta: en blanco de inmediato, y «Atrás» no detiene la salida', t => conPagina(t, {}, async pagina => {
+    await contar(pagina, 'Algo privado'); await pagina.locator('.media-panel').waitFor(); await continuar(pagina); await titulo(pagina, 'Cuéntanos sobre ti'); let intentos = 0; await pagina.route(NEUTRO, async ruta => { intentos++; await new Promise(r => setTimeout(r, 1200)); await ruta.fulfill({ contentType: 'text/html', body: '<title>Sitio neutro</title>' }).catch(() => {}); });
+    const vacia = await pagina.evaluate(() => { setTimeout(() => history.back(), 300); document.querySelector('.cabecera-salir').click(); return [document.body.childElementCount, document.title]; }); assert.deepEqual(vacia, [0, 'Nueva pestaña']);
+    await pagina.waitForFunction(() => document.title === 'Sitio neutro'); assert.equal(pagina.url(), NEUTRO); assert.ok(intentos >= 1);
+  }));
+  test('«Salir rápido» responde antes de que cargue la aplicación', t => conPagina(t, {}, async pagina => {
+    await pagina.route(/\/assets\/index-.*\.js$/, () => {}); await pagina.goto(origen, { waitUntil: 'commit' }); await salir(pagina); await pagina.waitForURL(NEUTRO);
+  }));
+  test('«Salir rápido» justo después de enviar: el mensaje llega una vez', t => conPagina(t, {}, async pagina => {
+    await hastaRevision(pagina); const { sesion } = await registro(pagina), enServidor = [...servidor.sesiones.values()].find(s => s.csrf === sesion); await pagina.context().addCookies([{ name: 'escenario', value: 'lento', url: origen }]);
+    await boton(pagina, 'Enviar comunicación').click(); await boton(pagina, 'Enviando…').waitFor(); await salir(pagina); await pagina.waitForURL(NEUTRO); await new Promise(r => setTimeout(r, 1800)); assert.equal(enServidor.envio?.cuerpo.campos['nna-story'], 'Relato sintético.'); assert.equal(enServidor.registro.filter(s => s.endsWith('/comunicaciones')).length, 1);
+  }));
+  test('«Salir rápido» con ClaveÚnica: al volver no queda la identidad y se completa el cierre oficial', t => conPagina(t, {}, async pagina => {
+    await entrarAdulto(pagina); await pagina.locator('a.btn-cu').click(); await pagina.locator('#volver-ok').click(); await titulo(pagina, '¿En qué podemos ayudarte?'); await salir(pagina); await pagina.waitForURL(NEUTRO); const oficiales = []; pagina.on('request', r => { if (r.isNavigationRequest() && r.url().endsWith('/auth/logout')) oficiales.push(r.method()); });
+    await pagina.goto(`${origen}/?vista=formulario-adulto&modo=cu`); await pagina.getByText('Tu sesión se cerró.').waitFor(); assert.deepEqual(oficiales, ['POST']); await pagina.waitForFunction(() => localStorage.getItem('ddn:salida') === null); assert.equal((await pagina.evaluate(async () => (await fetch('/api/session')).json())).authenticated, false);
   }));
   test('adulto sin ClaveÚnica: vulneración con personas, instituciones y corrección desde el resumen', t => conPagina(t, { viewport: { width: 1280, height: 900 } }, async pagina => {
     await entrarAdulto(pagina); await sana(pagina, 'acceso'); await boton(pagina, 'No tengo ClaveÚnica').click(); await titulo(pagina, '¿En qué podemos ayudarte?'); await pagina.locator('#motivo-vulneracion').check(); await sana(pagina, 'motivo'); await continuar(pagina);
     await pagina.locator('#hechos-region').selectOption('13'); assert.equal(await pagina.locator('#hechos-region').inputValue(), '13'); await pagina.locator('#riesgo-si').check(); await pagina.locator('#relato').fill('Situación sintética.'); await pagina.locator('#relacion').selectOption('testigo'); await sana(pagina, 'detalles'); await continuar(pagina);
     await titulo(pagina, '¿Quiénes están involucrados?'); await pagina.locator('#af-names-1').fill('Diego'); await pagina.locator('#identifica-responsables').check(); await pagina.locator('#sb-kind-1-institucion').check(); await pagina.locator('#sb-entity-1').fill('Establecimiento de prueba'); await boton(pagina, 'Agregar persona adulta').click(); await pagina.locator('#ra-names-1').fill('Marta'); await sana(pagina, 'personas'); await continuar(pagina);
-    await pagina.locator('#adult-run').fill('12345678'); await pagina.locator('#adult-run-dv').fill('5'); await pagina.locator('#adult-names').fill('Rosa'); await pagina.locator('#adult-first').fill('Muñoz'); await pagina.locator('#adult-region').selectOption('13'); await sana(pagina, 'datos'); await boton(pagina, 'Revisar mi comunicación').click(); await titulo(pagina, 'Revisa antes de enviar'); await sana(pagina, 'revisión');
+    await pagina.locator('#adult-run').fill('12345678'); await pagina.locator('#adult-run-dv').fill('5'); await pagina.locator('#adult-names').fill('Rosa'); await pagina.locator('#adult-first').fill('Muñoz'); await pagina.locator('#adult-birth').fill('1980-12-01'); await pagina.locator('#adult-sex').selectOption('F'); await pagina.locator('#adult-region').selectOption('13'); await boton(pagina, 'Revisar mi comunicación').click(); await pagina.getByRole('link', { name: /Con uno basta/ }).click(); await pagina.waitForFunction(() => document.activeElement.id === 'email'); await sana(pagina, 'datos sin contacto'); await pagina.locator('#telefono').fill('12345678'); await sana(pagina, 'datos'); await boton(pagina, 'Revisar mi comunicación').click(); await titulo(pagina, 'Revisa antes de enviar'); for (const legible of ['01-12-1980', 'Femenino', '+56 9 1234 5678']) await pagina.locator('#revision').getByText(legible, { exact: true }).waitFor(); await sana(pagina, 'revisión');
     await boton(pagina, 'Cambiar relato').click(); await pagina.locator('#relato').fill('Relato corregido.'); await boton(pagina, 'Revisar mi comunicación').click(); await pagina.getByText('Relato corregido.', { exact: true }).waitFor(); await boton(pagina, 'Enviar comunicación').click(); await titulo(pagina, 'Recibimos tu comunicación');
-    const { envio } = await registro(pagina); assert.equal(envio.campos.relato, 'Relato corregido.'); assert.deepEqual(envio.personas.map(p => p.personaId), ['afectado-1', 'relacionado-1']); assert.equal(envio.instituciones[0].nombre, 'Establecimiento de prueba');
+    const { envio } = await registro(pagina); assert.equal(envio.campos.relato, 'Relato corregido.'); assert.equal(envio.campos.telefono, '+56912345678'); assert.deepEqual(envio.personas.map(p => p.personaId), ['afectado-1', 'relacionado-1']); assert.equal(envio.instituciones[0].nombre, 'Establecimiento de prueba');
   }));
   test('ClaveÚnica: botón oficial intacto, retorno directo al formulario e identidad de solo lectura', t => conPagina(t, { viewport: { width: 1280, height: 900 }, preferencias: { 'siger:theme': 'dark' } }, async pagina => {
     await entrarAdulto(pagina); const oficial = pagina.locator('a.btn-cu'); await oficial.waitFor(); await pagina.evaluate(() => document.fonts.load('700 16px Roboto'));

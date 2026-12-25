@@ -1,8 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { RUTA_INICIO, RUTA_NNA, cerrarPasos, interpretar, navegar, registrarPaso, salirHacia, useDireccion, usePasoRegistrado, volverAlPaso } from './rutas';
-import { SITIO_NEUTRO, salirRapido, terminarSesion } from './salida';
 import { useSalidaProtegida } from './useSalidaProtegida';
 
 function Muestra({ sucio = false }: { sucio?: boolean }) {
@@ -44,15 +43,5 @@ describe('Historial y salida protegida', () => {
     render(<Muestra />); act(() => { navegar(RUTA_INICIO, { reemplazar: true }); navegar(RUTA_NNA); registrarPaso('relato', { reemplazar: true }); registrarPaso('sobre-ti'); registrarPaso('contacto'); });
     act(() => cerrarPasos(RUTA_NNA)); await waitFor(() => expect(paso()).toBe('ninguno')); expect(url()).toBe(RUTA_NNA);
     act(() => window.history.back()); await waitFor(() => expect(url()).toBe(RUTA_INICIO));
-  });
-});
-describe('Salir rápido', () => {
-  it('oculta la página, cierra la sesión sin seguir la redirección y reemplaza la entrada, sin preguntar', async () => {
-    render(<Muestra sucio />);
-    const solicitudes = vi.spyOn(window, 'fetch').mockImplementation(async entrada => new Response(JSON.stringify(String(entrada) === '/api/csrf' ? { token: 't', parameterName: '_csrf', headerName: 'X-CSRF-TOKEN' } : {}), { status: 200 }));
-    await terminarSesion(); expect(solicitudes).toHaveBeenLastCalledWith('/auth/logout', expect.objectContaining({ method: 'POST', redirect: 'manual', keepalive: true, headers: { 'X-CSRF-TOKEN': 't' } }));
-    const replace = vi.fn(); salirRapido({ replace });
-    expect(replace).toHaveBeenCalledExactlyOnceWith(SITIO_NEUTRO); expect(document.documentElement.classList.contains('saliendo')).toBe(true); expect(cierre()).toBe(false);
-    document.documentElement.classList.remove('saliendo');
   });
 });

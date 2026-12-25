@@ -1,3 +1,5 @@
+import { concluirSalida, salidaPendiente } from './app/cierre';
+
 export interface Identity { run: string; nombres: string; apellidos: string; nombresComponentes?: string[] | null; apellidosComponentes?: string[] | null; runNumero?: string | null; runDv?: string | null }
 export interface Session { authenticated: boolean; identity: Identity | null; environment: string; loginAvailable: boolean; ingresoScope?: string | null; certificationMode?: boolean }
 export interface Csrf { token: string; parameterName: string; headerName: string }
@@ -15,12 +17,16 @@ export class ApiError extends Error {
 }
 
 export async function json<T>(url: string, init?: RequestInit): Promise<T> {
+  if (salidaPendiente()) await concluirSalida();
   const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (response.status === 401 || response.status === 403) forgetCsrf();
   if (!response.ok) throw new ApiError(response.status);
   return response.json() as Promise<T>;
 }
-export const getSession = () => json<Session>('/api/session');
+let claveUnica = false;
+/** La última sesión conocida ingresó con ClaveÚnica. */
+export const conClaveUnica = () => claveUnica;
+export const getSession = () => json<Session>('/api/session').then(sesion => { claveUnica = sesion.authenticated; return sesion; });
 let csrf: Promise<Csrf> | null = null, csrfVigente: Csrf | null = null;
 /**
  * Token CSRF de la sesión vigente. Se conserva solo en memoria durante la vida de la página (nunca en almacenamiento):
@@ -43,6 +49,7 @@ export const csrfEnMemoria = () => csrfVigente;
  * se obtiene uno nuevo y se reintenta una sola vez; un 403 legítimo vuelve a fallar igual que antes.
  */
 export async function csrfFetch(url: string, init: RequestInit & { headers?: Record<string, string> }): Promise<Response> {
+  if (salidaPendiente()) { forgetCsrf(); await concluirSalida(); }
   for (let attempt = 0; ; attempt++) {
     const token = await getCsrf();
     init.signal?.throwIfAborted();

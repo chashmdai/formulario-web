@@ -141,7 +141,7 @@ export function crearServidor() {
     }
     throw new Fallo(404);
   }
-  return createServer(async (req, res) => {
+  return Object.assign(createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost'), cookies = Object.fromEntries((req.headers.cookie || '').split(/; */).map(c => c.split('=')));
     const escenarios = decodeURIComponent(cookies.escenario || '').split('+'), es = nombre => escenarios.includes(nombre);
     res.setHeader('Content-Security-Policy', CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
@@ -149,8 +149,8 @@ export function crearServidor() {
     const sesion = sesiones.get(cookies.DEMO), partes = []; for await (const parte of req) partes.push(parte);
     try {
       if (url.pathname === '/escenario') { res.writeHead(303, { 'Set-Cookie': `escenario=${encodeURIComponent((url.searchParams.get('es') || '').replaceAll(' ', '+'))}; Path=/`, Location: '/' }); res.end(); return; }
-      if (url.pathname === '/registro') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ solicitudes: sesion.registro, envio: sesion.envio?.cuerpo ?? null })); return; }
-      if (url.pathname === '/auth/logout') { sesiones.set(cookies.DEMO, nueva()); res.writeHead(302, { Location: '/?session=closed' }); res.end(); return; }
+      if (url.pathname === '/registro') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ sesion: sesion.csrf, solicitudes: sesion.registro, envio: sesion.envio?.cuerpo ?? null })); return; }
+      if (url.pathname === '/auth/logout') { if (req.method !== 'POST' || ![req.headers['x-csrf-token'], new URLSearchParams(Buffer.concat(partes).toString()).get('_csrf')].includes(sesion.csrf)) throw new Fallo(403); sesiones.set(cookies.DEMO, nueva()); res.writeHead(302, { Location: '/?session=closed' }); res.end(); return; }
       if (url.pathname === '/oauth2/authorization/claveunica') { res.writeHead(200, { 'Content-Type': TIPOS['.html'] }); res.end('<!doctype html><html lang="es"><meta charset="utf-8"><title>Simulación</title><h1>Simulación local</h1><p>Aquí se abriría el sitio oficial de ClaveÚnica. No ingreses credenciales.</p><p><a id="volver-ok" href="/redirect?ok=1">Volver con identidad sintética</a></p><p><a id="volver-error" href="/redirect">Volver con error</a></p></html>'); return; }
       if (url.pathname === '/redirect') { sesion.autenticada = url.searchParams.has('ok'); res.writeHead(302, { Location: sesion.autenticada ? sesion.antecedente ? '/antecedentes' : '/' : '/?auth=failed' }); res.end(); return; }
       if (!url.pathname.startsWith('/api/')) { await estatico(res, url, req.headers['accept-encoding'] || ''); return; }
@@ -164,7 +164,7 @@ export function crearServidor() {
       if (!(error instanceof Fallo)) console.error(error);
       res.writeHead(error.estado || 500, { 'Content-Type': 'application/problem+json', 'Cache-Control': 'no-store' }); res.end(`{"status":${error.estado || 500}}`);
     }
-  });
+  }), { sesiones });
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const puerto = Number(process.argv[2] || 4400);

@@ -4,6 +4,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 export const TEMAS = ['light', 'dark', 'contrast'] as const;
 export type Tema = typeof TEMAS[number];
 export const ESCALA = { minima: 100, maxima: 130, paso: 10 } as const;
+/** `--fondo` de cada tema: la barra del navegador en el teléfono continúa la página. */
+const FONDO: Record<Tema, string> = { light: '#ffffff', dark: '#19171c', contrast: '#000000' };
 const CLAVE_TEMA = 'siger:theme', CLAVE_ESCALA = 'siger:font-scale';
 
 function leer(clave: string): string | null { try { return localStorage.getItem(clave); } catch { return null; } }
@@ -27,6 +29,7 @@ const actual = () => vigente ??= cargar();
 export function aplicarPreferencias(valor: Preferencias = actual()) {
   document.documentElement.dataset.theme = valor.tema;
   document.documentElement.style.setProperty('--escala', String(valor.escala / 100));
+  document.querySelector<HTMLMetaElement>('meta[name=theme-color]')?.setAttribute('content', FONDO[valor.tema]);
 }
 function cambiar(parcial: Partial<Preferencias>) {
   vigente = { ...actual(), ...parcial };

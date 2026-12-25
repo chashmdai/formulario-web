@@ -28,7 +28,9 @@ export async function getJourneySubmission(id: string): Promise<SubmissionState>
 export const getReceptionCapabilities = () => json<{nna: boolean; adultos: boolean; multimedia?: boolean}>(`${root}/recepcion/capacidades`);
 export const listAttachments = (journey:string) => json<Attachment[]>(`${journeyPath(journey)}/adjuntos`);
 export async function submitCapture(journey: string, key: string, body: CompleteCapture): Promise<SubmissionState> {
-  const response = await csrfFetch(`${journeyPath(journey)}/comunicaciones`, {method: 'POST',
+  // `keepalive`: quien pulsó «Enviar» y sale enseguida no pierde su mensaje. Los navegadores lo limitan a 64 KB.
+  const content = new Blob([JSON.stringify(body)]);
+  const response = await csrfFetch(`${journeyPath(journey)}/comunicaciones`, {method: 'POST', keepalive: content.size < 60000,
     headers: {'Content-Type': 'application/json', 'Idempotency-Key': key}, body: JSON.stringify(body)});
   if (!response.ok) throw new ApiError(response.status);
   return parseSubmission(await response.json() as SubmissionState);

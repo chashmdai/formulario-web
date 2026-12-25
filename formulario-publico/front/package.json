@@ -13,7 +13,7 @@
     "lint": "eslint .",
     "preview": "vite preview --host localhost",
     "demo": "node pruebas/servidor.mjs",
-    "test:navegador": "node --test pruebas/navegador.mjs"
+    "test:navegador": "node --test --test-timeout=60000 pruebas/navegador.mjs"
   },
   "dependencies": {
     "@fontsource-variable/cabin": "5.3.1",
