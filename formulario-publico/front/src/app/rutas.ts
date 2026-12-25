@@ -39,9 +39,15 @@ let retener: Retencion | null = null;
 // la dirección y el formulario debe seguir en pie.
 let posicion = 0, actual = '', paso: string | undefined, omitir = 0, escuchando = false, navegada = false;
 const pasosVistos = new Map<number, string>();
+/**
+ * Formulario que se está cerrando. `history.go` es asíncrono y su llegada es ineludible: al producirse se muestra `url`,
+ * que es la última dirección pedida; lo que la persona haya abierto entre tanto prevalece.
+ */
+let cierre: { primera: number; url: string } | null = null;
 
 function alRetroceder() {
   if (omitir > 0) { omitir--; posicion = entrada().i; return; }
+  if (cierre?.primera === entrada().i) { const { primera, url } = cierre; cierre = null; posicion = primera; navegar(url, { reemplazar: true }); return; }
   const destino = direccion(), siguiente = entrada().i, salto = siguiente - posicion;
   if (destino !== actual && retener && salto !== 0) {
     const guardia = retener;
@@ -67,6 +73,7 @@ function suscribir(oyente: () => void) {
 /** Cambia de vista. `reemplazar` quita la entrada actual del historial (derivaciones y retornos). */
 export function navegar(url: string, { reemplazar = false }: { reemplazar?: boolean } = {}) {
   escuchar(); navegada = true;
+  if (cierre) cierre.url = url;
   if (!reemplazar) posicion++;
   pasosVistos.delete(posicion);
   window.history[reemplazar ? 'replaceState' : 'pushState']({ i: posicion }, '', url);
@@ -99,14 +106,13 @@ export function cerrarPasos(url: string) {
   escuchar();
   let primera = posicion;
   while (pasosVistos.has(primera - 1)) primera--;
-  const salto = primera - posicion, terminar = () => { retener = null; navegar(url, { reemplazar: true }); };
-  pasosVistos.clear();
-  if (!salto) { terminar(); return; }
-  const alLlegar = () => { window.removeEventListener('popstate', alLlegar); terminar(); };
-  omitir++; window.addEventListener('popstate', alLlegar); window.history.go(salto);
+  const salto = primera - posicion;
+  pasosVistos.clear(); retener = null;
+  if (!salto) { navegar(url, { reemplazar: true }); return; }
+  cierre = { primera, url }; window.history.go(salto);
 }
 export const direccionActual = () => actual;
 /** La vista se abrió desde otra de la misma página, no por una carga directa. */
 export const llegoNavegando = () => navegada;
 /** Descarta el estado de la página anterior (pruebas: cada una equivale a una carga nueva). */
-export function reiniciarRutas() { retener = null; omitir = 0; navegada = false; pasosVistos.clear(); aceptar(); }
+export function reiniciarRutas() { retener = null; cierre = null; omitir = 0; navegada = false; pasosVistos.clear(); aceptar(); }

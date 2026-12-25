@@ -28,7 +28,9 @@ export function CerrarSesion({ csrf, children }: { csrf: Csrf | null; children: 
 
 export default function AdultPage({ modo }: { modo?: 'cu' | 'manual' }) {
   const [apertura, setApertura] = useState<Apertura | null>(null), [fallo, setFallo] = useState(''), [intento, setIntento] = useState(0), [escrito, setEscrito] = useState(false), [csrf, setCsrf] = useState<Csrf | null>(null);
-  const [adelantar] = useState(llegoNavegando), journey = apertura?.journey ?? null, session = apertura?.session ?? null, cu = journey?.tipo === 'ADULTO_CU';
+  // Desde la portada se adelanta el aviso. Con `modo` hay un recorrido ya aceptado que retomar (retorno de ClaveÚnica,
+  // «Continuar»): se espera, porque mostrarlo otra vez permitiría aceptar de nuevo y reemplazar ese recorrido.
+  const [adelantar] = useState(() => llegoNavegando() && !modo), journey = apertura?.journey ?? null, session = apertura?.session ?? null, cu = journey?.tipo === 'ADULTO_CU';
   const envio = useEnvio(journey?.id ?? null, apertura?.disponible ?? false), { comprobante, restaurar } = envio;
   const puerto = useMemo(() => journey ? attachmentPort(journey.id) : null, [journey]);
   // En `change`, no en `input`: un render entre ambos eventos desharía la selección de un desplegable.

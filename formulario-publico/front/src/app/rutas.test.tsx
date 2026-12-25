@@ -44,4 +44,24 @@ describe('Historial y salida protegida', () => {
     act(() => cerrarPasos(RUTA_NNA)); await waitFor(() => expect(paso()).toBe('ninguno')); expect(url()).toBe(RUTA_NNA);
     act(() => window.history.back()); await waitFor(() => expect(url()).toBe(RUTA_INICIO));
   });
+  // `history.go` es asíncrono: el retroceso que cierra el formulario llega después de lo que la persona alcance a abrir.
+  // jsdom cancela el retroceso ante un `pushState` y los navegadores no: aquí se reemplaza; el caso real, en pruebas/navegador.mjs.
+  it('lo que se abre mientras un formulario se cierra prevalece: no se vuelve a él', async () => {
+    render(<Muestra />); act(() => { navegar(RUTA_INICIO, { reemplazar: true }); navegar(RUTA_NNA); registrarPaso('relato', { reemplazar: true }); registrarPaso('sobre-ti'); registrarPaso('contacto'); });
+    const llegada = new Promise(listo => window.addEventListener('popstate', listo, { once: true })); act(() => { cerrarPasos(RUTA_NNA); navegar(RUTA_INICIO, { reemplazar: true }); }); expect(url()).toBe(RUTA_INICIO);
+    await act(async () => { await llegada; }); expect(url()).toBe(RUTA_INICIO); expect(window.location.search).toBe('?vista=inicio'); expect(paso()).toBe('ninguno');
+  });
+  it('un cierre pendiente no se confunde con un «Atrás» posterior', async () => {
+    render(<Muestra />); act(() => { navegar(RUTA_INICIO, { reemplazar: true }); navegar(RUTA_NNA); registrarPaso('relato', { reemplazar: true }); registrarPaso('sobre-ti'); });
+    act(() => cerrarPasos(RUTA_NNA)); await waitFor(() => expect(paso()).toBe('ninguno')); act(() => navegar(RUTA_INICIO)); act(() => navegar(RUTA_NNA));
+    act(() => window.history.back()); await waitFor(() => expect(url()).toBe(RUTA_INICIO)); act(() => window.history.back()); await waitFor(() => expect(url()).toBe(RUTA_NNA));
+  });
+});
+describe('Aislamiento entre pruebas (src/test/setup.ts)', () => {
+  it('una prueba puede terminar con un retroceso en curso…', () => {
+    navegar(RUTA_INICIO, { reemplazar: true }); navegar(RUTA_NNA); registrarPaso('relato', { reemplazar: true }); registrarPaso('sobre-ti'); cerrarPasos(RUTA_NNA); expect(window.location.search).toBe('?vista=formulario-nna');
+  });
+  it('…y la siguiente parte de cero: no la alcanza', async () => {
+    render(<Muestra />); await act(async () => { await new Promise(r => setTimeout(r, 30)); }); expect(url()).toBe('/'); expect(paso()).toBe('ninguno'); expect(window.location.search).toBe('');
+  });
 });

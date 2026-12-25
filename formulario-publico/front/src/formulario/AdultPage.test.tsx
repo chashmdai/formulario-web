@@ -39,6 +39,12 @@ describe('Página de personas adultas con API controlada', () => {
     const cierre = screen.getByRole('button', { name: 'Cerrar sesión' }).closest('form')!; expect(cierre.getAttribute('action')).toBe('/auth/logout'); expect(cierre.method).toBe('post'); expect((cierre.elements.namedItem('_csrf') as HTMLInputElement).value).toBe('csrf-controlado');
     await userEvent.click(enviar); await recibida(); expect(JSON.stringify(api.envios[0].body)).not.toContain('NOMBRE CU'); expect(api.posts(/recorridos$/)).toHaveLength(0);
   });
+  it('al volver de ClaveÚnica con red lenta espera el recorrido, sin mostrar otra vez el aviso ya aceptado', async () => {
+    let seguir = () => {}; const espera = new Promise<void>(r => { seguir = r; }), aviso = vi.fn(), mirar = new MutationObserver(() => { if (document.querySelector('.acceso')) aviso(); }); mirar.observe(document.body, { childList: true, subtree: true });
+    Object.assign(api.estado, { existe: true, cu: true, tipo: 'ADULTO_CU' }); api.estado.antes = async path => { if (path === '/api/formulario/recepcion/capacidades') await espera; return null; };
+    render(<Aplicacion />); await waitFor(() => expect(api.solicitudes.some(s => s.path === '/api/formulario/recepcion/capacidades')).toBe(true)); expect(window.location.search).toBe('?vista=formulario-adulto&modo=cu'); expect(screen.getByRole('status').textContent).toBe('Estamos abriendo tu formulario…');
+    seguir(); await enEtapa('¿En qué podemos ayudarte?'); mirar.disconnect(); expect(aviso).not.toHaveBeenCalled(); expect(api.posts(/recorridos$/)).toHaveLength(0);
+  });
   it('un error no confirma recepción y el reintento conserva exactamente clave y cuerpo', async () => {
     Object.assign(api.estado, { existe: true, fallaEnvio: true }); render(<AdultPage />); await userEvent.click(await completar()); await screen.findByRole('alert'); expect(screen.queryByRole('heading', { name: 'Recibimos tu comunicación' })).toBeNull();
     await pulsar('Reintentar el mismo envío'); await recibida(); expect(api.envios).toHaveLength(2); expect(api.envios[0]).toEqual(api.envios[1]);

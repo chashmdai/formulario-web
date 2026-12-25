@@ -147,10 +147,11 @@ credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágene
 [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
 desactualizada para `/srv/formulario`).
 
-**10.0c Qué trae el paquete del 25/12/2026 desde siger-v1.0.7-r2.** Solo la presentación en teléfonos (hasta 760 px de
-ancho, y acostado): portada, cabecera y acción principal fijas, avance, diálogos y comprobante. El escritorio no cambia, ni
-tampoco textos, datos enviados, API, contratos, Compose, configuración ni esquema (Flyway **V14**); el inspector se
-reconstruye del mismo código. En 10.7, agregar un recorrido NNA desde un celular, sin enviar: «Salir rápido» debe verse
+**10.0c Qué trae el paquete del 25/12/2026 desde siger-v1.0.7-r2.** La presentación en teléfonos (hasta 760 px de ancho, y
+acostado): portada, cabecera y acción principal fijas, avance, diálogos y comprobante. Y dos correcciones de navegación: al
+volver de ClaveÚnica con red lenta ya no reaparece el aviso de privacidad aceptado, y abrir el inicio en el instante de la
+recepción no devuelve al comprobante. No cambian la presentación de escritorio, los textos, los datos enviados, la API, los
+contratos, el Compose, la configuración ni el esquema (Flyway **V14**); el inspector se reconstruye del mismo código. En 10.7, agregar un recorrido NNA desde un celular, sin enviar: «Salir rápido» debe verse
 también con el teclado abierto. La reversión (10.8) vuelve a la imagen anterior sin datos que convertir.
 
 **10.0b Qué trae siger-v1.0.7-r2 desde siger-v1.0.7.** Solo cambia el código de **app** (la imagen del inspector se reconstruye del mismo código). El Compose, `infra/`, la

@@ -123,6 +123,15 @@ describe(`Plataforma en ${nombreNavegador}`, { concurrency: 4 }, () => {
     await oficial.click(); await pagina.locator('#volver-ok').click(); await titulo(pagina, '¿En qué podemos ayudarte?'); assert.equal(new URL(pagina.url()).search, '?vista=formulario-adulto&modo=cu'); await pagina.locator('#motivo-consulta').check(); await pagina.locator('#tema-general').check(); await pagina.locator('#consulta-confirmada').check(); await continuar(pagina); await pagina.locator('#consulta-general-detalle').fill('Consulta'); await continuar(pagina);
     const identidad = pagina.getByRole('region', { name: 'Datos verificados con ClaveÚnica' }); await identidad.waitFor(); assert.match(await identidad.innerText(), /12\.345\.678-5/); assert.equal(await identidad.locator('input').count(), 0); await sana(pagina, 'identidad en tema oscuro');
   }));
+  test('ClaveÚnica con red lenta: al volver espera el formulario, sin mostrar otra vez el aviso ya aceptado', t => conPagina(t, {}, async pagina => {
+    await entrarAdulto(pagina); await pagina.locator('a.btn-cu').click(); await pagina.locator('#volver-ok').waitFor(); await pagina.context().addCookies([{ name: 'escenario', value: 'lento', url: origen }]);
+    await pagina.addInitScript(() => { window.vistoAviso = 0; new MutationObserver(() => { if (document.querySelector('.acceso')) window.vistoAviso++; }).observe(document, { childList: true, subtree: true }); });
+    await pagina.locator('#volver-ok').click(); await pagina.locator('#titulo-motivo').waitFor({ timeout: 15_000 }); assert.equal(await pagina.evaluate(() => window.vistoAviso), 0);
+  }));
+  test('ir al inicio en el instante en que se recibe la comunicación: el formulario cerrado no se impone', t => conPagina(t, {}, async pagina => {
+    await hastaRevision(pagina); await pagina.evaluate(() => { const go = window.history.go.bind(window.history); window.retrocesos = 0; window.addEventListener('popstate', () => window.retrocesos++); window.history.go = salto => { go(salto); queueMicrotask(() => document.querySelector('.cabecera-marca').click()); }; });
+    await boton(pagina, 'Enviar comunicación').click(); await pagina.waitForFunction(() => window.retrocesos === 1); await titulo(pagina, 'Estamos aquí para escucharte.'); await pagina.waitForTimeout(300); assert.equal(new URL(pagina.url()).search, '?vista=inicio'); assert.equal(await pagina.locator('#communication-receipt').count(), 0);
+  }));
   test('ClaveÚnica: un retorno fallido se explica en la portada', t => conPagina(t, {}, async pagina => { await entrarAdulto(pagina); await pagina.locator('a.btn-cu').click(); await pagina.locator('#volver-error').click(); await pagina.getByRole('alert').getByText('No pudimos completar el ingreso con ClaveÚnica.').waitFor(); await sana(pagina, 'retorno fallido'); }));
   for (const [escenario, comprobar] of [['envio-falla', 'Reintentar el mismo envío'], ['envio-perdido', 'Comprobar recepción']])
     test(`envío incierto (${escenario}): conserva lo mismo y no duplica`, t => conPagina(t, { escenario }, async pagina => {

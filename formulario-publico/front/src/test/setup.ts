@@ -12,7 +12,10 @@ if (typeof window !== 'undefined') {
   HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute('open', ''); };
   HTMLDialogElement.prototype.close ??= function () { this.removeAttribute('open'); };
   window.scrollTo = () => {};
+  // Un `history.go` de la prueba anterior llega después, en otra tarea, y movería a la siguiente. jsdom lo atiende en dos
+  // `setImmediate` encadenados; las tareas son ordenadas, así que tres vueltas bastan sin depender del tiempo.
+  const historialEnReposo = async () => { for (let vuelta = 0; vuelta < 3; vuelta++) await new Promise(listo => setImmediate(listo)); };
   // Cada prueba parte como una página recién abierta: sin token CSRF en memoria, en la raíz y sin pasos anteriores.
-  beforeEach(() => { salidaConfirmada(); forgetCsrf(); window.history.replaceState(null, '', '/'); reiniciarRutas(); });
+  beforeEach(async () => { await historialEnReposo(); salidaConfirmada(); forgetCsrf(); window.history.replaceState(null, '', '/'); reiniciarRutas(); });
 }
 afterEach(cleanup);
