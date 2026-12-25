@@ -1,6 +1,6 @@
 # Plataforma Digital de Comunicaciones: experiencia y arquitectura frontend
 
-Reconstrucción del 24/12/2026 (rama `feat/nueva-experiencia`). No cambia contratos, API, avisos versionados, reglas de validación ni migraciones.
+Reconstrucción del 24/12/2026 (rama `feat/nueva-experiencia`). No cambia contratos, API, avisos versionados ni migraciones. La única regla de validación nueva es el contacto adulto, descrita abajo.
 
 ## Qué hacía lenta la experiencia
 
@@ -20,15 +20,35 @@ Reconstrucción del 24/12/2026 (rama `feat/nueva-experiencia`). No cambia contra
 - **Una página donde había tres diálogos.** Aviso de privacidad (texto íntegro), aceptación e identificación. La orientación previa a consultas también dejó de ser un diálogo.
 - **Revisión como etapa**, con «Cambiar» por sección. Editar descarta el resumen: nunca se envía una versión anterior.
 - **«Atrás» vuelve una etapa.** Con cambios sin enviar, salir pregunta primero.
-- **«Salir rápido»** oculta la página, cierra la sesión y abre un sitio neutro. **«Terminar»**, en el comprobante, cierra la sesión en dispositivos compartidos.
+- **«Terminar»**, en el comprobante, cierra la sesión en dispositivos compartidos.
+- **Contacto adulto.** Se exige al menos un correo electrónico o un celular válido, en la interfaz (`adultRules.ts`) y en el servidor (`ValidacionAdultos`, 400). Lo que se escriba en el otro campo también debe ser válido. El recorrido NNA conserva sus excepciones, incluida «No tengo una forma segura de contacto».
+- **Revisión legible** (`presentacion.ts`): fechas `dd-mm-aaaa`, sexo registral completo, `+56 9 1234 5678` y RUN con puntos. El comprobante PDF usa las mismas reglas. Lo que se envía y custodia no cambia de forma.
 - **Sesión.** Vence tras 20 minutos sin solicitudes; mientras hay actividad real en la página se consulta cada 4 minutos, para que un relato largo no la pierda.
 - **Peligro inmediato.** 133 y 147 en la portada, el relato NNA y el riesgo inminente ([ChileAtiende](https://www.chileatiende.gob.cl/fichas/385)).
 
-## Pendiente de validación institucional
+## «Salir rápido»: qué protege y qué no
+
+No espera a la red. En el mismo instante la página queda vacía, se interrumpen las cargas, se pide cerrar la sesión y el sitio neutro reemplaza la entrada del historial (`app/salida.ts`, `app/cierre.ts`).
+
+| Situación | Resultado |
+| :--- | :--- |
+| «Atrás», también si el navegador repone la página desde memoria | Una página sin nada de lo escrito; la sesión anterior ya no abre el recorrido. |
+| Carga de archivos en curso | Se interrumpe. Lo ya recibido queda sin sesión que lo abra y vence con las reglas del servidor. |
+| Sin conexión, servidor caído o token aún sin cargar | La página se vacía igual. Queda una marca sin datos (`ddn:salida`) y ninguna solicitud de la plataforma se atiende en ese navegador antes de confirmar el cierre. |
+| Conexión lenta | En blanco mientras carga el sitio neutro; «Atrás» en ese lapso no detiene la salida. Funciona incluso antes de que cargue la aplicación. |
+| Mensaje enviado justo antes | La solicitud continúa (`keepalive`, hasta 60 KB). La persona no alcanza a ver su referencia. |
+| Sesión de ClaveÚnica | La del sitio se cierra al salir. La de ClaveÚnica se cierra por su vía oficial cuando alguien vuelve a la plataforma en ese navegador: hacerlo al salir mostraría páginas institucionales y dependería de la red. |
+
+No borra el historial anterior ni la sesión de ClaveÚnica en otros sitios del Estado. Sin conexión, la sesión del servidor sigue viva hasta que el navegador vuelva a conectarse con la plataforma o pasen 20 minutos sin uso. Con el acceso temporal activo, volver tras una salida sin confirmar puede pedir la contraseña dos veces.
+
+## Pendiente de decisión o validación institucional
+
+- **Contacto adulto obligatorio:** quien no tenga correo ni celular no puede enviar por esta vía. Definir qué canal se le ofrece y si el formulario debe mencionarlo.
+- **Cierre de ClaveÚnica en «Salir rápido»:** aceptar que se complete al volver, o cerrar siempre de inmediato pasando por páginas institucionales.
 
 - Los números 133 y 147 y su redacción; el sitio neutro de «Salir rápido» (`app/salida.ts`, hoy Google).
 - Los textos nuevos de la interfaz. El aviso de privacidad adulto conserva su texto versionado.
-- Prueba en teléfonos reales y con lectores de pantalla (NVDA, VoiceOver, TalkBack).
+- Prueba en teléfonos reales, con lectores de pantalla (NVDA, VoiceOver, TalkBack) y con ClaveÚnica real.
 
 ## Verificación
 

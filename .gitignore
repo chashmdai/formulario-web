@@ -8,6 +8,8 @@
 **/playwright-report/
 **/test-results/
 .local/
+# Paquetes de actualización generados: se entregan aparte, nunca se versionan.
+/release/
 .env
 .env.*
 !.env.example

@@ -147,6 +147,30 @@ credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágene
 [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
 desactualizada para `/srv/formulario`).
 
+**10.0b Qué trae siger-v1.0.7-r2 desde siger-v1.0.7.** Solo cambia el código de **app** (la imagen del inspector se reconstruye del mismo código). El Compose, `infra/`, la
+configuración privada, los contratos y el esquema (Flyway **V14**) no cambian, y la huella del código del inspector es
+la misma desde BF1 (`bf0096d3…`). El paquete contiene también todo lo de `siger-v1.0.7` (revisión del backend del
+24/12/2026, tampoco con migraciones), de modo que se aplica igual desde `siger-v0.9.2-r3`. Antes de la ventana, confirmar
+en `instalacion.json` qué commit está en servicio.
+
+| Área | Cambio | Efecto operativo |
+|---|---|---|
+| Interfaz ciudadana | Rediseño completo, «Plataforma Digital de Comunicaciones». Mismas direcciones, API y datos enviados. | La aceptación (10.7) se compara con la interfaz nueva. Los guiones `scripts/qa/*.mjs` de octubre y noviembre no se aplican. |
+| Contacto adulto (**regla nueva**) | El servidor responde 400 a una comunicación adulta sin correo electrónico ni celular válido. NNA no cambia. | Cualquier prueba o cliente sintético adulto debe incluir un contacto. Los reintentos de lo ya recibido devuelven su mismo comprobante. |
+| Archivos de la interfaz | `/assets/**` pasa a `private, immutable` y Brotli. HTML y API siguen `no-store`. | El proxy no cambia. No agregar en el borde reglas que guarden HTML o `/api`. |
+| «Salir rápido» | Cierra la sesión y abre `https://www.google.com/`. | Si la red institucional filtra ese sitio, la persona verá el aviso de su navegador; los datos ya no están en la página. |
+| Pantalla de acceso temporal | Textos e identidad visual. | Contraseña, límites y vencimiento sin cambios. |
+
+Antes de aplicarlo:
+
+- Ventana de bajo uso: quien esté escribiendo pierde lo no enviado, porque la aplicación recreada no reconoce su sesión (403).
+- Decisiones institucionales abiertas: canal para personas adultas sin correo ni celular; textos nuevos; teléfonos 133 y
+  147; sitio neutro de «Salir rápido» y cierre de ClaveÚnica al usarlo.
+- Pruebas pendientes en el ambiente institucional: teléfonos reales, lectores de pantalla e ingreso con ClaveÚnica real.
+- En 10.7, agregar: un recorrido adulto hasta la revisión sin contacto (debe pedirlo) y «Salir rápido» seguido de «Atrás».
+
+La reversión (10.8) vuelve a la imagen anterior sobre la misma V14. No hay datos que convertir en ningún sentido.
+
 **10.0r3 Qué trae siger-v0.9.2-r3 desde siger-v0.9.2.** La base de la actualización es el Formulario de BF1
 (`eeb1058`, Flyway V14). El paquete `DDN_RELEASE_V2` de la etiqueta `siger-v0.9.2-r3` incluye el pulido de r2
 (10.0r2) y una corrección del recorrido NNA: después de revisar un RUN, «Continuar sin RUN» vuelve a mostrar los
