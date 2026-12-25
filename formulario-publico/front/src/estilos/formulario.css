@@ -151,6 +151,38 @@
   .pasos-acciones .boton-principal { width: 100%; } .pasos-acciones .boton-texto { margin-inline: auto; }
   .revision dl > div { grid-template-columns: 1fr; } .run { grid-template-columns: minmax(0, 1fr) auto 4.6rem; }
 }
+/* Teléfono: el avance pasa de lista a trazos de crayón, uno por etapa; los ya completados se pueden tocar para volver. */
+@media (max-width: 760px) {
+  .recorrido { gap: 20px; padding-top: 0; }
+  .avance { gap: 8px 14px; padding: 6px 0 0; border: 0; } .avance .ronda { width: 52px; }
+  .recorrido:not(.juntas) .avance ol { display: grid; grid-column: 1 / -1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+  .avance li:nth-child(1) { --etapa: var(--naranja); } .avance li:nth-child(2) { --etapa: var(--verde); } .avance li:nth-child(3) { --etapa: var(--amarillo); } .avance li:nth-child(4) { --etapa: var(--rosa); } .avance li:nth-child(5) { --etapa: var(--durazno); }
+  .avance-etapa { min-height: 28px; margin: 0; padding: 0; border-radius: 8px; overflow: hidden; white-space: nowrap; }
+  .avance-etapa::before, .avance-etapa[aria-current=step]::before { width: 100%; height: 11px; margin: 0 100% 0 0; border: 0; border-radius: 0; background: var(--ronda-vacia); mask: url('../assets/raya.svg') center / 100% 100% no-repeat; }
+  .avance-etapa[data-hecha=true]::before { background: var(--etapa); } .avance-etapa[aria-current=step]::before { background: linear-gradient(90deg, var(--etapa) 55%, var(--ronda-vacia) 0); }
+  .etapa-titulo p { margin-top: 8px; font-size: 1.08rem; line-height: 1.45; }
+  .opciones[data-breve] .opciones-lista { grid-template-columns: 1fr 1fr; }
+  .opcion:active:not(:has(input:disabled)) { background: var(--accion-suave); }
+  .campo input:placeholder-shown { text-overflow: ellipsis; }
+  /* El relato crece con lo escrito y se recorre con la página: sin un desplazamiento dentro de otro. */
+  .campo textarea { max-height: none; resize: none; }
+  .zona-archivos { justify-content: center; padding: 16px; text-align: center; } .zona-archivos .boton { width: 100%; min-height: 3.25rem; }
+  .identificarse .boton-secundario, .antecedentes .acciones > .boton-principal { width: 100%; }
+  .aviso-urgente .telefono { display: inline-block; padding: 1px 12px; border-radius: 99px; background: var(--urgente-tinta); color: var(--urgente-fondo); text-decoration: none; }
+}
+/*
+ * La acción principal se queda al alcance del pulgar y descansa en su lugar al llegar al final. Con el teclado abierto o
+ * el teléfono acostado no cabe junto a lo que se escribe: sigue al final del formulario.
+ */
+@media (max-width: 760px) and (min-height: 480px) {
+  html:has(.recorrido) { scroll-padding-bottom: 104px; }
+  .recorrido .pasos-acciones { position: sticky; bottom: 0; z-index: 4; flex-wrap: nowrap; gap: 8px; margin: 28px calc(-1 * var(--lateral)) 0; padding: 10px var(--lateral) calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--linea); background: var(--fondo); }
+  .recorrido .pasos-acciones .boton-principal { flex: 1; min-width: 0; min-height: 3.25rem; padding-inline: 1rem; font-size: 1.1rem; } .recorrido .pasos-acciones .boton-texto { margin: 0 0 0 -.75rem; }
+  .pasos-vista { margin-top: 10px; padding-top: 0; border: 0; text-align: center; }
+}
+@media (max-width: 950px) and (max-height: 480px) { .recorrido { gap: 16px; padding-top: 0; } .avance { padding-bottom: 10px; } }
+/* Tirar hacia abajo recargaría la página y se perdería lo escrito. */
+@media (pointer: coarse) { html:has(.recorrido, .antecedentes textarea) { overscroll-behavior-y: contain; } }
 .combo-detalle { margin-top: 20px; }
 
 /* --- Archivos --- */

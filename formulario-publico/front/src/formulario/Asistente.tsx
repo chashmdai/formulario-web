@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { FocusEvent, ReactNode } from 'react';
 import { RUTA_INICIO, registrarPaso, salirHacia, usePasoRegistrado, volverAlPaso } from '../app/rutas';
 import { Icono } from '../ui/Icono';
 import { Ronda } from '../ui/Ronda';
@@ -53,6 +53,13 @@ export function ResumenErrores({ errores, intento, alElegir }: { errores: FormEr
   </div>;
 }
 
+/** Safari no considera `scroll-padding` al enfocar con Tab: en el teléfono, un campo podría quedar bajo la cabecera o la acción fijas. */
+function descubrir({ target, currentTarget }: FocusEvent<HTMLFormElement>) {
+  if (!target.closest('.etapa')) return;
+  const campo = target.getBoundingClientRect(), acciones = currentTarget.querySelector('.pasos-acciones')?.getBoundingClientRect(), cabecera = document.querySelector('.cabecera')?.getBoundingClientRect();
+  if (acciones && campo.top > acciones.top || cabecera && campo.bottom < cabecera.bottom) target.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+}
+
 interface Props {
   nombre: string; etapas: Etapa[]; actual: string; revision: ReactNode; previo?: ReactNode; errores?: ReactNode;
   ocupado?: boolean; detenido?: boolean; desdeRevision?: boolean;
@@ -83,7 +90,7 @@ export function Asistente({ nombre, etapas, actual, revision, previo, errores, o
     <main id="contenido" tabIndex={-1} aria-busy={ocupado || undefined}>
       <h1 className="solo-lectores">{nombre}</h1>
       {previo && <div className="previo">{previo}</div>}
-      <form autoComplete="off" noValidate hidden={revisando} onSubmit={evento => evento.preventDefault()}>
+      <form autoComplete="off" noValidate hidden={revisando} onSubmit={evento => evento.preventDefault()} onFocus={descubrir}>
         {errores}
         {etapas.map(etapa => <section key={etapa.id} className="etapa" id={`etapa-${etapa.id}`} aria-labelledby={`titulo-${etapa.id}`} hidden={!juntas && etapa.id !== actual} data-entra={!juntas && etapa.id === actual && previa.current !== null}>
           <div className="etapa-titulo"><h2 id={`titulo-${etapa.id}`} tabIndex={-1} ref={titulo(etapa.id)}>{etapa.titulo}</h2>{etapa.bajada && <p>{etapa.bajada}</p>}</div>

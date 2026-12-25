@@ -13,7 +13,9 @@ import { crearServidor } from './servidor.mjs';
 
 const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 // Playwright inyecta estilos propios al interactuar; WebKit los informa como violación de la CSP de la página.
-const ajeno = texto => nombreNavegador === 'webkit' && texto.startsWith('Refused to apply a stylesheet');
+// Safari no conoce `interactive-widget`: lo informa y lo ignora, que es lo esperado. También informa como error de acceso las
+// solicitudes que «Salir rápido» interrumpe al abandonar la página; un origen ajeno de verdad lo detecta la ruta de cada caso.
+const ajeno = texto => nombreNavegador === 'webkit' && (texto.startsWith('Refused to apply a stylesheet') || texto.includes('"interactive-widget" not recognized') || texto.endsWith('due to access control checks.'));
 const nombreNavegador = process.env.NAVEGADOR || 'chromium', MOVIL = { width: 390, height: 844 };
 let navegador, servidor, origen;
 before(async () => {
@@ -29,7 +31,7 @@ async function conPagina(t, { viewport = MOVIL, escenario = '', preferencias = {
   if (escenario) await contexto.addCookies([{ name: 'escenario', value: encodeURIComponent(escenario), url: origen }]);
   await pagina.addInitScript(valores => { try { for (const [clave, valor] of Object.entries(valores)) localStorage.setItem(clave, valor); } catch { /* Página externa simulada. */ } }, preferencias);
   await contexto.route(url => url.origin !== origen, ruta => { if (ruta.request().url() !== 'https://www.google.com/') problemas.push(`Origen externo: ${ruta.request().url()}`); return ruta.fulfill({ contentType: 'text/html', body: '<title>Sitio neutro</title>' }); });
-  pagina.on('pageerror', error => problemas.push(error.message)); pagina.on('console', mensaje => { if (mensaje.type() === 'error' && !/status of (404|410|429|502|503)|ERR_INTERNET_DISCONNECTED/.test(mensaje.text()) && !ajeno(mensaje.text())) problemas.push(mensaje.text()); });
+  pagina.on('pageerror', error => { if (!ajeno(error.message)) problemas.push(error.message); }); pagina.on('console', mensaje => { if (mensaje.type() === 'error' && !/status of (404|410|429|502|503)|ERR_INTERNET_DISCONNECTED/.test(mensaje.text()) && !ajeno(mensaje.text())) problemas.push(mensaje.text()); });
   try { await caso(pagina); assert.deepEqual(problemas, []); } finally { await contexto.unrouteAll({ behavior: 'ignoreErrors' }); await pagina.unrouteAll({ behavior: 'ignoreErrors' }); await contexto.close(); }
 }
 const boton = (pagina, nombre) => pagina.getByRole('button', { name: nombre, exact: true }), continuar = pagina => boton(pagina, 'Continuar').click(), titulo = (pagina, nombre) => pagina.getByRole('heading', { name: nombre, exact: true }).waitFor();
@@ -37,7 +39,9 @@ const registro = pagina => pagina.evaluate(async () => (await fetch('/registro')
 /** Sin desplazamiento horizontal y sin infracciones WCAG 2.2 AA detectables. */
 async function sana(pagina, momento) {
   const sobra = await pagina.evaluate(() => document.documentElement.scrollWidth - window.innerWidth); assert.ok(sobra <= 0, `${momento}: desborde horizontal de ${sobra}px`);
-  await pagina.evaluate(axe); const { violations } = await pagina.evaluate(() => window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }));
+  // Lo que en este instante pasa bajo la cabecera o la acción fijas depende del desplazamiento, no de la página: se mide sin
+  // fijarlas. Que lo enfocado no quede tapado se comprueba aparte, en la prueba de teléfono.
+  await pagina.evaluate(axe); const { violations } = await pagina.evaluate(async () => { const fijos = [...document.querySelectorAll('.cabecera, .pasos-acciones')]; fijos.forEach(e => { e.style.position = 'relative'; e.style.inset = 'auto'; }); try { return await window.axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }); } finally { fijos.forEach(e => e.removeAttribute('style')); } });
   assert.deepEqual(violations.map(v => `${momento}: ${v.id} → ${v.nodes.slice(0, 3).map(n => `${n.target} ${n.any[0]?.message ?? ''}`).join(' | ')}`), []);
 }
 async function contar(pagina, relato = 'Relato sintético.') { await pagina.goto(origen); await pagina.getByRole('link', { name: /Soy niño/ }).click(); await pagina.locator('#nna-story').fill(relato); }
@@ -133,6 +137,24 @@ describe(`Plataforma en ${nombreNavegador}`, { concurrency: 4 }, () => {
     test(`portada, acceso y formularios a ${ancho} px, tema ${tema}, texto ${Number(escala) * 100} %`, t => conPagina(t, { viewport: { width: ancho, height: alto }, preferencias: { 'siger:theme': tema, 'siger:font-scale': escala } }, async pagina => {
       await pagina.goto(origen); await sana(pagina, 'portada'); await pagina.getByRole('button', { name: /Lectura/ }).click(); await sana(pagina, 'lectura'); await pagina.keyboard.press('Escape'); await hastaRevision(pagina); await sana(pagina, 'revisión'); await entrarAdulto(pagina); await sana(pagina, 'acceso'); await boton(pagina, 'No tengo ClaveÚnica').click(); await titulo(pagina, '¿En qué podemos ayudarte?'); await pagina.locator('#motivo-vulneracion').check(); await boton(pagina, 'Ver todas las preguntas juntas').click(); await pagina.locator('#adult-identification-extranjera').check(); await pagina.locator('#adult-nationality').click(); await sana(pagina, 'todas las preguntas');
     }));
+  test('teléfono: ronda completa, ambas puertas a la vista, salida rápida y acción siempre al alcance', t => conPagina(t, { viewport: { width: 384, height: 670 } }, async pagina => {
+    const caja = selector => pagina.locator(selector).first().evaluate(e => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; });
+    await pagina.goto(origen); const titular = await caja('.inicio h1'), ronda = await caja('.inicio-ronda'), adulto = await caja('.puerta-adulto strong');
+    assert.ok(ronda.right <= 384 && ronda.left >= titular.right, 'la ronda no se corta ni toca el titular'); assert.ok(adulto.bottom <= 670, 'la segunda puerta se reconoce sin desplazarse');
+    await pagina.getByRole('link', { name: /Soy niño/ }).click(); await pagina.locator('.media-panel .zona-archivos').waitFor(); let barra = await caja('.pasos-acciones'); assert.ok(barra.bottom <= 670.5 && barra.top > 560, 'la acción queda al pie de la pantalla');
+    await pagina.locator('#nna-story').fill('Línea\n'.repeat(40)); await pagina.evaluate(() => window.scrollTo(0, 900)); const salir = await caja('.cabecera-salir'); assert.ok(salir.top >= 0 && salir.bottom < 80, '«Salir rápido» sigue a la vista'); await sana(pagina, 'relato largo');
+    // En Android la página se ajusta al teclado: la acción cede su lugar a lo que se escribe y la salida rápida permanece.
+    await pagina.setViewportSize({ width: 384, height: 383 }); assert.equal(await pagina.locator('.pasos-acciones').evaluate(e => getComputedStyle(e).position), 'static'); assert.ok((await caja('.cabecera-salir')).top >= 0); await pagina.setViewportSize({ width: 384, height: 670 });
+    // Lo enfocado nunca queda bajo la cabecera ni bajo la acción (WCAG 2.2, 2.4.11).
+    await continuar(pagina); await titulo(pagina, 'Cuéntanos sobre ti'); for (let i = 0; i < 14; i++) { await pagina.keyboard.press('Tab'); const tapado = await pagina.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(), fijo = e.closest('.cabecera, .pasos-acciones'); return !fijo && document.querySelector('form')?.contains(e) && e.closest('.etapa') && (r.bottom <= 64 || r.top >= document.querySelector('.pasos-acciones').getBoundingClientRect().top) ? e.id : ''; }); assert.equal(tapado, '', 'campo enfocado tapado'); }
+    // Los trazos del avance vuelven a una etapa ya completada.
+    await pagina.locator('.avance-etapa').first().click(); await titulo(pagina, '¿Qué quieres contarnos?'); await pagina.getByRole('link', { name: /ir al inicio/ }).click(); await pagina.getByRole('dialog').waitFor(); await pagina.waitForFunction(() => { const r = document.querySelector('dialog').getBoundingClientRect(); return Math.abs(r.bottom - window.innerHeight) < 1 && r.left === 0; });
+  }));
+  test('escritorio y «sitio de escritorio» del teléfono: sin elementos fijos ni composición móvil', t => conPagina(t, { viewport: { width: 980, height: 1711 } }, async pagina => {
+    const estilo = (selector, propiedad) => pagina.locator(selector).first().evaluate((e, nombre) => getComputedStyle(e)[nombre], propiedad);
+    await pagina.goto(origen); assert.equal(await estilo('.cabecera', 'position'), 'relative'); assert.equal(await estilo('.inicio-saludo', 'display'), 'block'); assert.equal(await estilo('.puerta b', 'backgroundColor'), 'rgba(0, 0, 0, 0)');
+    await pagina.getByRole('link', { name: /Soy niño/ }).click(); await pagina.locator('#nna-story').waitFor(); assert.equal(await estilo('.pasos-acciones', 'position'), 'static'); assert.equal(await estilo('.avance', 'position'), 'sticky'); assert.ok(await pagina.getByRole('button', { name: 'Sobre ti' }).isVisible());
+  }));
   test('solo con el teclado: saltar, elegir, escribir y continuar', t => conPagina(t, { viewport: { width: 1280, height: 800 } }, async pagina => {
     if (nombreNavegador === 'webkit') return; // Safari no recorre enlaces con Tab en su configuración por defecto.
     await pagina.goto(origen); await pagina.keyboard.press('Tab'); assert.equal(await pagina.evaluate(() => document.activeElement.textContent), 'Saltar al contenido'); await pagina.keyboard.press('Enter'); await pagina.keyboard.press('Tab'); assert.match(await pagina.evaluate(() => document.activeElement.textContent), /Soy niño/); await pagina.keyboard.press('Enter');

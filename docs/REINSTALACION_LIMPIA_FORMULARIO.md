@@ -147,6 +147,12 @@ credenciales, contraseña temporal, PISEE, puerto ni hostname: solo las imágene
 [ACTUALIZACION_UBUNTU_PRODUCCION.md](ACTUALIZACION_UBUNTU_PRODUCCION.md) describe la instalación anterior y está
 desactualizada para `/srv/formulario`).
 
+**10.0c Qué trae el paquete del 25/12/2026 desde siger-v1.0.7-r2.** Solo la presentación en teléfonos (hasta 760 px de
+ancho, y acostado): portada, cabecera y acción principal fijas, avance, diálogos y comprobante. El escritorio no cambia, ni
+tampoco textos, datos enviados, API, contratos, Compose, configuración ni esquema (Flyway **V14**); el inspector se
+reconstruye del mismo código. En 10.7, agregar un recorrido NNA desde un celular, sin enviar: «Salir rápido» debe verse
+también con el teclado abierto. La reversión (10.8) vuelve a la imagen anterior sin datos que convertir.
+
 **10.0b Qué trae siger-v1.0.7-r2 desde siger-v1.0.7.** Solo cambia el código de **app** (la imagen del inspector se reconstruye del mismo código). El Compose, `infra/`, la
 configuración privada, los contratos y el esquema (Flyway **V14**) no cambian, y la huella del código del inspector es
 la misma desde BF1 (`bf0096d3…`). El paquete contiene también todo lo de `siger-v1.0.7` (revisión del backend del

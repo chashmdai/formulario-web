@@ -32,7 +32,9 @@ interface PropsOpciones {
 /** Pregunta de selección única con todas sus alternativas a la vista. */
 export function Opciones({ id, nombre = id, leyenda, opcional, ayuda, error, obligatorio, disabled, valor, alternativas, onElegir, enLinea, grande }: PropsOpciones) {
   const descripcion = [ayuda ? `${id}-ayuda` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ');
-  return <fieldset className={`opciones${enLinea ? ' opciones-en-linea' : ''}${grande ? ' opciones-grandes' : ''}`} id={id} tabIndex={-1} disabled={disabled} aria-describedby={descripcion || undefined} data-error={error ? true : undefined}>
+  // Respuestas de una palabra («Sí», «No»): en el teléfono caben lado a lado.
+  const breve = enLinea && alternativas.every(({ titulo }) => typeof titulo === 'string' && titulo.length < 5);
+  return <fieldset className={`opciones${enLinea ? ' opciones-en-linea' : ''}${grande ? ' opciones-grandes' : ''}`} id={id} tabIndex={-1} disabled={disabled} aria-describedby={descripcion || undefined} data-error={error ? true : undefined} data-breve={breve || undefined}>
     <legend>{leyenda}{opcional && <Opcional />}</legend>
     {ayuda && <p className="ayuda" id={`${id}-ayuda`}>{ayuda}</p>}
     <div className="opciones-lista">{alternativas.map(({ valor: v, titulo, detalle, icono }) => <label className="opcion" key={v}>

@@ -26,6 +26,20 @@ Reconstrucción del 24/12/2026 (rama `feat/nueva-experiencia`). No cambia contra
 - **Sesión.** Vence tras 20 minutos sin solicitudes; mientras hay actividad real en la página se consulta cada 4 minutos, para que un relato largo no la pierda.
 - **Peligro inmediato.** 133 y 147 en la portada, el relato NNA y el riesgo inminente ([ChileAtiende](https://www.chileatiende.gob.cl/fichas/385)).
 
+## Teléfono (25/12/2026)
+
+Niños, niñas y adolescentes entrarán sobre todo desde un celular. La composición propia del teléfono rige hasta 760 px de ancho (y acostado, hasta 950 × 480); desde ahí el escritorio y el «Sitio de escritorio» del navegador (980 px) no cambian en un solo píxel.
+
+- **Portada.** Titular y ronda completa comparten la primera fila; las dos puertas se reconocen sin desplazarse y su acción se ve como un botón. 133 y 147 son dos botones de llamada.
+- **«Salir rápido» siempre a la vista.** La cabecera acompaña la lectura. En Android la página se ajusta al teclado (`interactive-widget=resizes-content`), de modo que tampoco se pierde mientras se escribe; iOS ignora esa indicación y ahí la cabecera reaparece al cerrar el teclado.
+- **Avance.** Un trazo de crayón por etapa, junto a la ronda; los ya completados se tocan para volver.
+- **«Continuar» al alcance del pulgar.** «Volver» y la acción principal quedan fijos al pie; con el teclado abierto o el teléfono acostado vuelven a su lugar al final. La revisión no la fija: antes de enviar se recorre el resumen.
+- **Relato.** La hoja crece con lo escrito, sin un desplazamiento dentro de otro. Tirar hacia abajo no recarga la página.
+- **Diálogos.** Suben desde el borde inferior.
+- **Foco.** Nada enfocado queda bajo lo fijo (WCAG 2.2, 2.4.11); Safari no respeta `scroll-padding` al tabular y `Asistente` lo corrige.
+
+Probado en un Samsung S24 Ultra (Android 17, Chrome 159) con toques y teclado nativos y datos sintéticos.
+
 ## «Salir rápido»: qué protege y qué no
 
 No espera a la red. En el mismo instante la página queda vacía, se interrumpen las cargas, se pide cerrar la sesión y el sitio neutro reemplaza la entrada del historial (`app/salida.ts`, `app/cierre.ts`).
@@ -48,7 +62,7 @@ No borra el historial anterior ni la sesión de ClaveÚnica en otros sitios del 
 
 - Los números 133 y 147 y su redacción; el sitio neutro de «Salir rápido» (`app/salida.ts`, hoy Google).
 - Los textos nuevos de la interfaz. El aviso de privacidad adulto conserva su texto versionado.
-- Prueba en teléfonos reales, con lectores de pantalla (NVDA, VoiceOver, TalkBack) y con ClaveÚnica real.
+- Prueba en iPhone y en teléfonos Android de gama baja, con lectores de pantalla (NVDA, VoiceOver, TalkBack) y con ClaveÚnica real.
 
 ## Verificación
 

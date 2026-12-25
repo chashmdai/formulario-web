@@ -126,11 +126,34 @@ h1:focus-visible, h2:focus-visible, main:focus-visible, section:focus-visible { 
   .cabecera-boton .prescindible { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .cabecera-lectura { position: static; } .lectura-panel { right: 20px; top: calc(100% - 4px); }
 }
+/*
+ * En el teléfono la cabecera acompaña la lectura: «Salir rápido» queda siempre a un toque, también al final de una etapa
+ * larga. En Android la página se ajusta al teclado (`interactive-widget`), así que tampoco se pierde al escribir. Acostado
+ * no se fija, porque se llevaría un cuarto de la pantalla. La línea aparece solo al desplazarse.
+ */
+@media (max-width: 760px) {
+  .cabecera-fila { min-height: 64px; }
+}
+@media (max-width: 760px) and (min-height: 280px) {
+  html { scroll-padding-block: 80px 24px; }
+  .cabecera { position: sticky; top: 0; z-index: 20; background: var(--fondo); }
+  @media (max-width: 620px) { .cabecera:has(form) { top: -2.25rem; } }
+  .cabecera::after { content: ''; position: absolute; inset: auto 0 0; height: 1px; background: var(--linea); }
+  @supports (animation-timeline: scroll()) { .cabecera::after { animation: aparecer linear both; animation-timeline: scroll(); animation-range: 0 32px; } }
+  .lectura-panel { max-height: calc(100dvh - 84px); overflow-y: auto; overscroll-behavior: contain; }
+}
+@media (max-width: 620px) {
+  .lectura-panel { left: var(--lateral); right: var(--lateral); width: auto; }
+  /* «Cerrar sesión» va sobre la identidad y se desplaza con la página: lo fijo es la fila de la salida rápida. */
+  .cabecera-fila:has(form) { row-gap: 6px; padding-bottom: 6px; } .cabecera-fila > form { order: -1; height: 2.25rem; margin: 0; }
+  .cabecera-fila > form .cabecera-boton { min-height: 2.25rem; padding: 0; border: 0; background: none; color: var(--tinta-2); font-weight: 400; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .2em; }
+}
 
 /* Teléfonos muy angostos, también con el texto ampliado: la salida rápida nunca queda fuera de la pantalla. */
 @media (max-width: 400px) {
   .cabecera-marca img { width: clamp(92px, 30vw, 118px); } .cabecera-boton { padding-inline: .7rem; font-size: min(1rem, 17px); } .cabecera-salir .icono { display: none; }
 }
+@media (max-width: 950px) and (max-height: 480px) { .cabecera-fila { min-height: 58px; } .cabecera-marca img { width: 118px; } }
 
 /* --- Pie --- */
 .pie { margin-top: clamp(56px, 9vw, 112px); border-top: 1px solid var(--linea); padding-block: 32px calc(36px + env(safe-area-inset-bottom)); color: var(--tinta-2); font-size: 1rem; }
@@ -139,6 +162,7 @@ h1:focus-visible, h2:focus-visible, main:focus-visible, section:focus-visible { 
 .pie p { max-width: 46ch; }
 .pie ul { display: flex; flex-wrap: wrap; gap: 4px 28px; align-content: start; }
 .pie a { display: inline-block; padding-block: 6px; color: inherit; }
+@media (max-width: 760px) { .pie { margin-top: 44px; padding-top: 24px; } .pie-fila { gap: 14px; } .pie a { padding-block: 10px; } }
 
 /* --- Avisos --- */
 .aviso { display: flex; gap: 14px; padding: 16px 20px; border-radius: var(--radio); background: var(--aviso-fondo); color: var(--aviso-tinta); }
@@ -153,7 +177,7 @@ h1:focus-visible, h2:focus-visible, main:focus-visible, section:focus-visible { 
 
 /* --- Trazo: campo de color con los bordes de crayón del logotipo --- */
 .trazo { --borde-ancho: 56px; --borde-alto: 208px; background: var(--trazo, var(--amarillo)); mask: url('../assets/trazo-izquierda.svg') left top / var(--borde-ancho) var(--borde-alto) no-repeat round, url('../assets/trazo-derecha.svg') right top / var(--borde-ancho) var(--borde-alto) no-repeat round, linear-gradient(#000 0 0) center / calc(100% - 2 * var(--borde-ancho) + 2px) 100% no-repeat; }
-@media (max-width: 760px) { .trazo { --borde-ancho: 38px; --borde-alto: 141px; } }
+@media (max-width: 760px) { .trazo { --borde-ancho: 30px; --borde-alto: 112px; } }
 [data-theme=contrast] .trazo { mask: none; border: 3px solid #fff; border-radius: 24px; }
 
 /* --- Ronda: figuras que se colorean con cada avance --- */

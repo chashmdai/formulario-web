@@ -13,4 +13,11 @@
 .recibo-datos { display: grid; gap: 0; border-top: 1px solid var(--linea); } .recibo-datos > div { display: grid; grid-template-columns: minmax(0, 13rem) 1fr; gap: 2px 20px; padding: 12px 0; border-bottom: 1px solid var(--linea); } .recibo-datos dt { color: var(--tinta-2); } .recibo-datos dd { font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 900px) { .recibo { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-top: 12px; } .recibo-ronda { width: 118px; } }
 @media (max-width: 560px) { .recibo-datos > div { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  /* La misma composición de la portada: titular y ronda, ahora completa, comparten la primera fila. */
+  .recibo { grid-template-columns: min-content minmax(0, 1fr); gap: 26px 14px; } .recibo-cuerpo { display: contents; } .recibo-cuerpo > * { grid-column: 1 / -1; }
+  .recibo h1 { grid-column: 1; grid-row: 1; align-self: center; font-size: min(3rem, 10vw); } .recibo-ronda { grid-column: 2; grid-row: 1; justify-self: end; width: 100%; max-width: 190px; }
+  .recibo-cuerpo > [aria-live] { gap: 24px; } .recibo-bajada { font-size: 1.12rem; line-height: 1.45; }
+  .recibo-numero { padding: 22px 34px; } .recibo-guardar .boton, .recibo-guardar > div, .recibo-cierre > .boton, .recibo-cierre > form, .recibo-cierre .cabecera-boton { width: 100%; }
+}
 @media print { .recibo-ronda, .recibo-cierre, .recibo .boton { display: none; } }
