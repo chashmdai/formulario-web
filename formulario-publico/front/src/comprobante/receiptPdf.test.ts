@@ -91,7 +91,7 @@ describe('Comprobante PDF de una comunicación adulta',()=>{
     const r=await render(adultSummary(registered,adultFields));
     expect(r.values).toContain(story.replace(/\s+/g,''));expect(r.text).toContain('Relato (continuación)');
     for(const title of ['Identificación','Contacto','Ubicación','Comunicación','Relato','NNA 1','Persona señalada 1','Institución 1','Archivos adjuntos'])expect(r.trace.some(e=>e.family==='heading'&&e.text===title)).toBe(true);
-    for(const value of ['APELLIDO DECLARADO','sintetico@example.test','+56987654321','Informar una vulneración de derechos','Persona testigo','Santiago','SEÑALADO DECLARADO','Apodo sintético','Institución sintética','respaldo-sintético.pdf · 2 KB'])expect(r.text).toContain(value);
+    for(const value of ['APELLIDO DECLARADO','sintetico@example.test','+56 9 8765 4321','Informar una vulneración de derechos','Persona testigo','Santiago','SEÑALADO DECLARADO','Apodo sintético','Institución sintética','respaldo-sintético.pdf · 2 KB'])expect(r.text).toContain(value);
     expect(r.text).toContain('Identificación declarada. Los antecedentes recuperados del Registro Civil se mantienen protegidos y no se muestran aquí.');
     const relatoPage=r.trace.find(e=>e.text.startsWith('Primer párrafo'))!.page,lastPage=r.trace.filter(e=>e.text.includes('ñññ')).at(-1)!.page;expect(lastPage).toBeGreaterThan(relatoPage);
   });
@@ -117,7 +117,7 @@ describe('Comprobante PDF de una comunicación adulta',()=>{
     const summary=adultSummary(registered,adultFields,{tipo:'ADULTO_CU',identidadAutenticada:{run:'12345678-5',nombres:'NOMBRE CU',apellidos:'APELLIDO CU'}});
     (summary.contenido.personas[0] as {autenticada:boolean}).autenticada=true;
     const r=await render(summary);
-    expect(r.text).toContain('12345678-5');expect(r.text).toContain('NOMBRE CU');expect(r.text).toContain('Identidad autenticada con ClaveÚnica.');expect(r.text).toContain('Persona adulta · ClaveÚnica');
+    expect(r.text).toContain('12.345.678-5');expect(r.text).toContain('NOMBRE CU');expect(r.text).toContain('Identidad autenticada con ClaveÚnica.');expect(r.text).toContain('Persona adulta · ClaveÚnica');
     expect(r.text).not.toContain('APELLIDO DECLARADO');
   });
   it('mantiene dentro de la página un nombre de archivo de longitud máxima sin espacios',async()=>{

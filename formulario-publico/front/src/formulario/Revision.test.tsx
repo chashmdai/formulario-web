@@ -32,6 +32,14 @@ describe('Resumen organizado sin modificar la captura', () => {
     expect(seccion('Identificación').getByText('Preferido sintético')).toBeTruthy(); expect(seccion('Contacto').getByText('No tengo una forma segura de contacto')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Relato' }).querySelector('dd')?.textContent).toBe(campos['nna-story']); expect(seccion('Archivos adjuntos').getByText('Sin archivos adjuntos')).toBeTruthy();
   });
+  it('muestra fechas, sexo registral, RUN y teléfonos de forma legible, sin cambiar lo que se envía', () => {
+    const campos = { motivo: 'promocion', telefono: '+56912345678', 'fecha-actividad': '2027-03-05' }, valoresDeclarados = { ...identity.valoresDeclarados, fechaNacimiento: '1980-12-01', sexo: 'F' };
+    montar(adultSections({ campos, personas: [], instituciones: [], presenter: { ...identity, valoresDeclarados }, authenticatedIdentity: null, people: new Map(), files: [] }));
+    expect(seccion('Contacto').getByText('+56 9 1234 5678')).toBeTruthy(); expect(seccion('Comunicación').getByText('05-03-2027')).toBeTruthy(); expect(seccion('Identificación').getByText('01-12-1980')).toBeTruthy(); expect(seccion('Identificación').getByText('Femenino')).toBeTruthy();
+    expect(campos).toEqual({ motivo: 'promocion', telefono: '+56912345678', 'fecha-actividad': '2027-03-05' }); expect(valoresDeclarados.sexo).toBe('F');
+    const cu = adultSections({ campos, personas: [], instituciones: [], presenter: { ...identity, autenticada: true }, authenticatedIdentity: { run: '12345678-5', nombres: 'NOMBRE', apellidos: 'APELLIDO' }, people: new Map(), files: [] }); expect(cu[0].rows[0].value).toBe('12.345.678-5');
+    const nna = nnaSections({ campos: { 'nna-primary-method': 'celular', 'nna-primary-celular': '+56987654321', 'nna-secondary-method': 'email', 'nna-secondary-email': 'a@example.test' }, identity, attachments: [] })[1]; expect(nna.rows.map(fila => fila.value)).toEqual(['Celular: +56 9 8765 4321', 'Correo electrónico: a@example.test']);
+  });
   it('lleva a la etapa que corresponde a cada dato y bloquea los cambios con un envío sin confirmar', async () => {
     const secciones: SummarySection[] = [{ title: 'Ubicación', rows: [{ key: 'adult-region', label: 'Región', value: 'Maule', long: false }] }], { onCambiar } = montar(secciones);
     await userEvent.click(screen.getByRole('button', { name: 'Cambiar lugar' })); expect(onCambiar).toHaveBeenLastCalledWith('detalles'); await userEvent.click(screen.getByRole('button', { name: 'Cambiar domicilio' })); expect(onCambiar).toHaveBeenLastCalledWith('datos');

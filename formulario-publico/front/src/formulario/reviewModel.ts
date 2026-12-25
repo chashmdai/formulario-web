@@ -2,6 +2,7 @@ import {fileSize} from '../ui/archivos';
 import type {IdentityView} from './api';
 import {groupIndexes,groupFields} from './adultRules';
 import type {InstitutionReference,PersonReference} from './adultRules';
+import {celularLegible,fechaChilena,runLegible,SEXO_REGISTRAL} from './presentacion';
 import {regiones} from './territorio';
 
 /**
@@ -22,7 +23,14 @@ export interface NnaSummaryInput {campos:Record<string,string>;identity:Identity
 const labels:Record<string,string>={motivo:'Motivo principal',tema:'Tipo de consulta','consulta-confirmada':'Orientación revisada','stats-confirm':'Fuentes públicas revisadas','consulta-general-detalle':'Consulta general','entrevista-motivo':'Motivo de la entrevista','entrevista-rol':'Perfil de quien solicita','entrevista-rol-otro':'Otro perfil','entrevista-entidad':'Institución o medio','stats-descripcion':'Información solicitada','stats-periodo':'Periodo','stats-desglose':'Desglose','adult-region':'Región de residencia','adult-commune':'Comuna de residencia','adult-address':'Dirección informada',email:'Correo electrónico',telefono:'Celular',relato:'Relato',riesgo:'Riesgo inminente',relacion:'Relación','relacion-familiar':'Parentesco','hechos-region':'Región de los hechos','hechos-commune':'Comuna de los hechos',lugar:'Lugar de referencia','identifica-responsables':'Identifica personas o instituciones',organizacion:'Representa una organización','tipo-organizacion':'Tipo de organización','nombre-organizacion':'Nombre de la organización',actividad:'Actividad',publico:'Público destinatario','fecha-actividad':'Fecha tentativa','promocion-region':'Región de la actividad','promocion-commune':'Comuna de la actividad',primerNombre:'Primer nombre',segundoNombre:'Segundo nombre',primerApellido:'Primer apellido',segundoApellido:'Segundo apellido',fechaNacimiento:'Fecha de nacimiento',sexo:'Sexo registral',edad:'Edad aproximada',alias:'Alias o nombre conocido',rol:'Vínculo con la situación relatada',region:'Región',comuna:'Comuna',datosDesconocidos:'No conoce otros datos del NNA',nombre:'Nombre',tipo:'Tipo','adult-preferred':'Nombre preferido','adult-treatment':'Preferencia de tratamiento','adult-treatment-text':'Tratamiento indicado','afectados-modalidad':'Identificación de afectados',nacionalidad:'Nacionalidad',tipoDocumento:'Tipo de documento',numeroDocumento:'Número de documento',descripcion:'Antecedentes del grupo',cantidad:'Cantidad aproximada de NNA',edades:'Edades o tramo aproximado'};
 const options:Record<string,string>={consulta:'Realizar una consulta',vulneracion:'Informar una vulneración de derechos',promocion:'Actividad de Promoción y Difusión',general:'Consulta general',entrevista:'Entrevista',estadisticas:'Estudios, publicaciones o estadísticas sobre niñez y adolescencia',si:'Sí',no:'No',true:'Sí',false:'No',estudiante:'Estudiante',independiente:'Persona independiente / a título personal',prensa:'Prensa o medio de comunicación',otro:'Otro',madre:'Madre',padre:'Padre',cuidador:'Cuidador o cuidadora','otro-familiar':'Otro familiar',docente:'Docente o profesional educativo',salud:'Profesional de salud',testigo:'Persona testigo',organizacion:'Representante de una organización',individual:'Individualmente',grupal:'Grupos de NNA',mixta:'Personas y grupos',nombre:'Usen mi nombre',ella:'Ella',el:'Él',elle:'Elle',otra:'De otra forma',noresponde:'Prefiero no responder',PASAPORTE:'Pasaporte',IDENTIDAD_EXTRANJERA:'Documento de identidad extranjero',OTRO:'Otro documento de identificación'};
 const enumKeys=new Set(['motivo','tema','consulta-confirmada','stats-confirm','entrevista-rol','riesgo','relacion','identifica-responsables','organizacion','datosDesconocidos','adult-treatment','afectados-modalidad','tipoDocumento']);
-function translated(key:string,value:string){if(key.endsWith('-region')||key==='region')return regiones[value]||value;return enumKeys.has(key)?options[value]||value:value;}
+function translated(key:string,value:string){
+  if(key.endsWith('-region')||key==='region')return regiones[value]||value;
+  if(key==='fechaNacimiento'||key==='fecha-actividad')return fechaChilena(value);
+  if(key==='sexo')return SEXO_REGISTRAL[value]||value;
+  if(key==='telefono')return celularLegible(value);
+  if(key==='RUN')return runLegible(value);
+  return enumKeys.has(key)?options[value]||value:value;
+}
 const contactKeys=new Set(['email','telefono']);
 const locationKeys=new Set(['adult-region','adult-commune','adult-address','hechos-region','hechos-commune','lugar','promocion-region','promocion-commune']);
 const storyKeys=new Set(['relato','consulta-general-detalle','entrevista-motivo','stats-descripcion']);
@@ -65,7 +73,7 @@ export function adultSections(input:AdultSummaryInput):SummarySection[]{
 const names:Record<string,string>={primerNombre:'Primer nombre',segundoNombre:'Segundo nombre',primerApellido:'Primer apellido',segundoApellido:'Segundo apellido',edad:'Edad'};
 function contact(c:Record<string,string>,prefix:string):string{
   switch(c[`${prefix}-method`]){
-    case 'celular':return `Celular: ${c[`${prefix}-celular`]}`;
+    case 'celular':return `Celular: ${celularLegible(c[`${prefix}-celular`]||'')}`;
     case 'email':return `Correo electrónico: ${c[`${prefix}-email`]}`;
     case 'social':return `${c[`${prefix}-network`]==='otra'?c[`${prefix}-other-network`]:c[`${prefix}-network`]}: ${c[`${prefix}-handle`]}`;
     case 'unsafe':return 'No tengo una forma segura de contacto';

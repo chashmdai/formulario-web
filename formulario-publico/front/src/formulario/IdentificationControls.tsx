@@ -5,6 +5,7 @@ import { Icono } from '../ui/Icono';
 import { NationalitySelect } from '../ui/NationalitySelect';
 import { ReadableSelect } from '../ui/ReadableSelect';
 import { DOCUMENT_MAX_LENGTH, NAME_MAX_LENGTH, isNameField, isUnderage } from './personalData';
+import { SEXO_REGISTRAL } from './presentacion';
 import { formatRunNumber } from './run';
 import { metadata, useIdentificacion } from './useIdentificacion';
 import type { OpcionesIdentificacion } from './useIdentificacion';
@@ -68,7 +69,7 @@ function Controles({ children, ...opciones }: OpcionesIdentificacion & { childre
         const comun = { ...accesibles, name: id, value: valor, disabled: busy, onChange: (evento: { target: { value: string } }) => d.edit(m.key, evento.target.value) };
         if (m.key === 'nacionalidad') return <NationalitySelect {...accesibles} value={valor} disabled={busy} onValueChange={siguiente => d.edit('nacionalidad', siguiente)} />;
         if (m.key === 'tipoDocumento') return <ReadableSelect {...comun}><option value="">Selecciona un tipo de documento</option><option value="PASAPORTE">Pasaporte</option><option value="IDENTIDAD_EXTRANJERA">Documento de identidad extranjero</option><option value="OTRO">Otro documento de identificación</option></ReadableSelect>;
-        if (m.key === 'sexo') return <ReadableSelect {...comun}><option value="">Sin dato informado</option><option value="F">Femenino</option><option value="M">Masculino</option><option value="I">Indeterminado</option><option value="U">No hay información</option></ReadableSelect>;
+        if (m.key === 'sexo') return <ReadableSelect {...comun}><option value="">Sin dato informado</option>{Object.entries(SEXO_REGISTRAL).map(([valor, nombre]) => <option key={valor} value={valor}>{nombre}</option>)}</ReadableSelect>;
         return <input {...comun} type={m.type || 'text'} autoComplete="off" onBlur={evento => d.leave(m.key, evento.target.value)} maxLength={m.key === 'edad' ? 2 : m.key === 'numeroDocumento' ? DOCUMENT_MAX_LENGTH : nombre ? NAME_MAX_LENGTH : 500}
           {...(m.key === 'edad' ? { min: 0, max: 17, inputMode: 'numeric' as const } : {})} {...(m.key === 'fechaNacimiento' ? { max: new Date().toISOString().slice(0, 10) } : {})}
           {...(nombre ? { autoCapitalize: 'words', spellCheck: false } : {})} {...(m.key === 'numeroDocumento' ? { autoCapitalize: 'characters', spellCheck: false } : {})} />;
