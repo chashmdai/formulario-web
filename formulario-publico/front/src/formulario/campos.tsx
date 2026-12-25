@@ -33,13 +33,14 @@ export function CampoSelector({ id, etiqueta, ayuda, opcional, className, childr
     <ReadableSelect {...accesibles} name={id} value={valor} disabled={bloqueado || disabled} onChange={evento => cambiar(evento.target.value)}>{children}</ReadableSelect>}
   </Campo>;
 }
-export function CampoCorreo({ id, etiqueta, ayuda }: Comun) {
+/** `alternativo`: parte de un grupo donde basta uno; no se anuncia como opcional ni como obligatorio. `falta`: el grupo sigue vacío. */
+export function CampoCorreo({ id, etiqueta, ayuda, alternativo, falta }: Comun & { alternativo?: boolean; falta?: boolean }) {
   const { valor, error, obligatorio, cambiar, bloqueado } = useCampo(id);
-  return <Campo {...{ id, etiqueta, ayuda, error, obligatorio }} opcional={!obligatorio}>{accesibles => <EmailInput {...accesibles} name={id} value={valor} disabled={bloqueado} onValueChange={cambiar} />}</Campo>;
+  return <Campo {...{ id, etiqueta, ayuda, error, obligatorio }} opcional={!obligatorio && !alternativo}>{accesibles => <EmailInput {...accesibles} aria-invalid={!!error || falta} name={id} value={valor} disabled={bloqueado} onValueChange={cambiar} />}</Campo>;
 }
-export function CampoCelular({ id, etiqueta, ayuda = 'Escribe los 8 dígitos. También puedes pegar el número completo.' }: Comun) {
+export function CampoCelular({ id, etiqueta, ayuda = 'Escribe los 8 dígitos. También puedes pegar el número completo.', alternativo, falta }: Comun & { alternativo?: boolean; falta?: boolean }) {
   const { valor, error, obligatorio, cambiar, bloqueado } = useCampo(id);
-  return <Campo {...{ id, etiqueta, ayuda, error, obligatorio }} opcional={!obligatorio}>{accesibles => <MobileInput {...accesibles} name={id} value={valor} disabled={bloqueado} onValueChange={cambiar} />}</Campo>;
+  return <Campo {...{ id, etiqueta, ayuda, error, obligatorio }} opcional={!obligatorio && !alternativo}>{accesibles => <MobileInput {...accesibles} aria-invalid={!!error || falta} name={id} value={valor} disabled={bloqueado} onValueChange={cambiar} />}</Campo>;
 }
 export function CampoOpciones({ id, leyenda, alternativas, ayuda, defecto = '', enLinea, grande }: { id: string; leyenda: ReactNode; alternativas: readonly Alternativa[]; ayuda?: ReactNode; defecto?: string; enLinea?: boolean; grande?: boolean }) {
   const { valor, error, obligatorio, cambiar, bloqueado } = useCampo(id);

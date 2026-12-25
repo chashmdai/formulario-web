@@ -68,6 +68,8 @@ export function validateAdult(c:FormValues,complete=true):FormErrors{
     if(id==='email'&&value&&!validEmail(value))errors[id]='Revisa el formato del correo electrónico.';
     if(id==='telefono'&&value&&canonicalMobile(value)===null)errors[id]='Escribe los ocho dígitos después de +56 9.';
   }
+  // Sin una forma de contacto la Defensoría no podría responder. Un medio mal escrito ya informa su propio problema.
+  if(!clean.email&&!clean.telefono)errors.contacto='Escribe tu correo electrónico o tu celular. Con uno basta.';
   for(const prefix of ['adult','hechos','promocion']){
     if(prefix==='hechos'&&c.motivo!=='vulneracion'||prefix==='promocion'&&c.motivo!=='promocion')continue;
     const region=c[`${prefix}-region`],commune=c[`${prefix}-commune`];

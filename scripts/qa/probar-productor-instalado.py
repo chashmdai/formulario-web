@@ -120,7 +120,7 @@ def main():
                 lote,_=api('GET',path+'/multimedia/manifiesto')
                 api('POST',path+'/multimedia/manifiesto',{'ids':[uid],'base':lote['revision']})
                 attachments=[upload['archivo']['id']]
-            payload={'campos':{'motivo':'consulta','tema':'general','consulta-confirmada':'true','consulta-general-detalle':'ACEPTACION TECNICA SINTETICA. No es una solicitud ciudadana.','adult-region':'13'},'personas':[],'instituciones':[],'adjuntos':attachments}
+            payload={'campos':{'motivo':'consulta','tema':'general','consulta-confirmada':'true','consulta-general-detalle':'ACEPTACION TECNICA SINTETICA. No es una solicitud ciudadana.','adult-region':'13','email':'aceptacion@example.test'},'personas':[],'instituciones':[],'adjuntos':attachments}
             ident=str(uuid.uuid4());receipt,_=api('POST',path+'/comunicaciones',payload,{'Idempotency-Key':ident});same,_=api('POST',path+'/comunicaciones',payload,{'Idempotency-Key':ident});assert receipt==same
             ids.append(receipt['id'])
         op.control(False,False)

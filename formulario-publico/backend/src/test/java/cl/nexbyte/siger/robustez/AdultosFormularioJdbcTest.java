@@ -39,9 +39,9 @@ class AdultosFormularioJdbcTest {
         var v=journeys.persona(journey,"presentador-adulto",session);var declarations=new HashMap<String,String>();if(v.camposFaltantes().contains("primerNombre"))declarations.put("primerNombre","DECLARADO");if(v.camposFaltantes().contains("primerApellido"))declarations.put("primerApellido","APELLIDO");
         journeys.declarar(journey,"presentador-adulto",declarations,session);
     }
-    Map<String,String> general(){return new HashMap<>(Map.of("motivo","consulta","tema","general","consulta-confirmada","true","consulta-general-detalle","Consulta sintética","adult-region","13"));}
-    Map<String,String> promotion(){return new HashMap<>(Map.of("motivo","promocion","organizacion","no","actividad","Taller","publico","Adolescentes","relato","Relato sintético","adult-region","13","promocion-region","13","promocion-commune","Santiago"));}
-    Map<String,String> violation(){return new HashMap<>(Map.of("motivo","vulneracion","riesgo","no","relacion","testigo","relato","Relato sintético","adult-region","13","hechos-region","13","hechos-commune","Santiago"));}
+    Map<String,String> general(){return new HashMap<>(Map.of("motivo","consulta","tema","general","consulta-confirmada","true","consulta-general-detalle","Consulta sintética","adult-region","13","email","sintetico@example.test"));}
+    Map<String,String> promotion(){return new HashMap<>(Map.of("motivo","promocion","organizacion","no","actividad","Taller","publico","Adolescentes","relato","Relato sintético","adult-region","13","promocion-region","13","promocion-commune","Santiago","telefono","+56912345678"));}
+    Map<String,String> violation(){return new HashMap<>(Map.of("motivo","vulneracion","riesgo","no","relacion","testigo","relato","Relato sintético","adult-region","13","hechos-region","13","hechos-commune","Santiago","email","sintetico@example.test"));}
     DatosFormulario data(Map<String,String> fields,List<DatosFormulario.Relacion> people,List<DatosFormulario.Institucion> institutions){return new DatosFormulario(fields,people,institutions,List.of());}
     RecepcionFormularioJdbc.Estado send(Map<String,String> fields){return service.recibir(UUID.randomUUID(),journey,session,data(fields,List.of(),List.of()));}
     void person(String id,Rol role,Map<String,String> declarations){journeys.identificar(journey,id,role,null,null,session,"127.0.0.1",null);if(!declarations.isEmpty())journeys.declarar(journey,id,declarations,session);}
@@ -71,6 +71,24 @@ class AdultosFormularioJdbcTest {
     @Test void ubicacionesFechasContactoYRelatoSeValidanEnServidor(){
         iniciar(Tipo.ADULTO_DECLARADO);for(var patch:List.of(Map.of("adult-region","00"),Map.of("adult-commune","Comuna inexistente"),Map.of("email","correo-invalido"),Map.of("telefono","123"),Map.of("fecha-actividad","2027-02-30"),Map.of("promocion-region","05","promocion-commune","Santiago"),Map.of("relato","x".repeat(5001)),Map.of("actividad","Actividad inventada"))){var c=promotion();c.putAll(patch);assertThrows(IllegalArgumentException.class,()->send(c));}
         for(var key:List.of("relato","publico","actividad","organizacion")){var c=promotion();c.remove(key);assertThrows(IllegalArgumentException.class,()->send(c));}
+    }
+    @ParameterizedTest @ValueSource(strings={"ADULTO_DECLARADO","ADULTO_CU"})
+    void exigeAlMenosUnMedioDeContactoValidoEnTodosLosMotivos(String kind){
+        iniciar(Tipo.valueOf(kind));var affected=unknown();
+        for(var base:List.of(general(),promotion(),violation())){
+            var people="vulneracion".equals(base.get("motivo"))?List.of(affected):List.<DatosFormulario.Relacion>of();base.remove("email");base.remove("telefono");
+            for(var contact:List.of(Map.<String,String>of(),Map.of("email",""),Map.of("email","  ","telefono","  "),Map.of("email","correo-invalido"),Map.of("telefono","123"),
+                    Map.of("email","sintetico@example.test","telefono","123"))){
+                var c=new HashMap<>(base);c.putAll(contact);
+                assertThrows(IllegalArgumentException.class,()->service.recibir(UUID.randomUUID(),journey,session,data(c,people,List.of())),contact.toString());
+            }
+        }
+        assertEquals("BORRADOR",journeys.consultar(journey,session).estado());assertEquals(0,db.sql.queryForObject("SELECT COUNT(*) FROM citizen_submission",Integer.class));
+    }
+    @ParameterizedTest @ValueSource(strings={"email","telefono"}) void unSoloMedioDeContactoBasta(String medio){
+        iniciar(Tipo.ADULTO_DECLARADO);var c=general();c.remove("email");c.put(medio,medio.equals("email")?"sintetico@example.test":"9 1234 5678");
+        send(c);var campos=service.reclamar(1).getFirst().entrega().comunicacion().datos().campos();
+        assertEquals(medio.equals("email")?"sintetico@example.test":"+56912345678",campos.get(medio));assertFalse(campos.containsKey(medio.equals("email")?"telefono":"email"));
     }
     static Stream<Arguments> hechosInvalidos(){
         return Stream.of(

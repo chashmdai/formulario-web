@@ -25,13 +25,13 @@ async function completar() {
     await userEvent.type(await screen.findByRole('textbox', { name: /^RUN/ }), '12345678'); await userEvent.type(screen.getByRole('textbox', { name: 'Dígito verificador del RUN' }), '5'); await pulsar('Revisar RUN');
     await userEvent.type(await screen.findByRole('textbox', { name: /^Primer nombre/ }), 'NOMBRE'); await userEvent.type(screen.getByRole('textbox', { name: /^Primer apellido/ }), 'APELLIDO');
   }
-  await userEvent.selectOptions(porId('adult-region'), '13'); await revisar(); return enRevision();
+  await userEvent.selectOptions(porId('adult-region'), '13'); await userEvent.type(porId('email'), 'sintetico@example.test'); await revisar(); return enRevision();
 }
 describe('Página de personas adultas con API controlada', () => {
   it('exige el aviso antes de preguntar, revisa sin alterar el relato y recibe custodia sin folio inventado', async () => {
     render(<StrictMode><AdultPage /></StrictMode>); await screen.findByRole('radio', { name: /^Acepto/ }); expect(screen.queryByRole('textbox')).toBeNull(); expect(screen.queryByRole('button', { name: 'No tengo ClaveÚnica' })).toBeNull();
     await aceptar(); const enviar = await completar(); expect(screen.getByText('no', { selector: 'dd' })).toBeTruthy(); expect(api.envios).toHaveLength(0); await userEvent.click(enviar); await recibida();
-    expect(api.envios).toHaveLength(1); expect(api.envios[0].body).toEqual({ campos: { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'no', 'adult-region': '13' }, personas: [], instituciones: [], adjuntos: [] });
+    expect(api.envios).toHaveLength(1); expect(api.envios[0].body).toEqual({ campos: { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'no', 'adult-region': '13', email: 'sintetico@example.test' }, personas: [], instituciones: [], adjuntos: [] });
     expect(screen.queryByRole('button', { name: 'Descargar registro institucional (JSON)' })).toBeNull(); expect(screen.queryByRole('button', { name: /comprobante PDF/ })).toBeNull(); expect(Object.keys(localStorage)).toEqual([]); expect(window.location.search).toBe('?vista=formulario-adulto&modo=manual');
   });
   it('retoma CU desde el callback raíz y envía referencias sin autoafirmar identidad en el cuerpo', async () => {
@@ -68,7 +68,7 @@ describe('Página de personas adultas con API controlada', () => {
     const resumen = adultSummary(registered, { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'Consulta sintética', 'adult-region': '13' }, { tipo: 'ADULTO_CU', identidadAutenticada: { run: '12345678-5', nombres: 'NOMBRE CU', apellidos: 'APELLIDO CU' } });
     (resumen.contenido.personas[0] as { autenticada: boolean }).autenticada = true; Object.assign(api.estado, { existe: true, cu: true, tipo: 'ADULTO_CU', recibido: registered, resumen });
     render(<AdultPage modo="cu" />); await screen.findByRole('heading', { name: 'Comunicación registrada' }); expect(screen.getByText('COM-000123')).toBeTruthy(); await pulsar('Descargar comprobante PDF'); await waitFor(() => expect(pdf.models).toHaveLength(1));
-    const model = pdf.models[0] as ReceiptDocument; expect(model.folio).toBe('COM-000123'); expect(model.registered).toBe(true); const identity = model.sections.find(section => section.title === 'Identificación')!; expect(identity.rows.map(r => r.value)).toEqual(expect.arrayContaining(['12345678-5', 'NOMBRE CU', 'APELLIDO CU']));
+    const model = pdf.models[0] as ReceiptDocument; expect(model.folio).toBe('COM-000123'); expect(model.registered).toBe(true); const identity = model.sections.find(section => section.title === 'Identificación')!; expect(identity.rows.map(r => r.value)).toEqual(expect.arrayContaining(['12.345.678-5', 'NOMBRE CU', 'APELLIDO CU']));
     expect(identity.description).toBe('Identidad autenticada con ClaveÚnica.'); expect(model.evidence.map(e => e.kind)).toEqual(['custodia', 'registro']); expect(api.envios).toHaveLength(0);
   });
   it('actualiza automáticamente el ACK restaurado sin repetir el envío y se recupera de un error GET', async () => {

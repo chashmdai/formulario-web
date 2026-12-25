@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Session } from '../api';
 import { Aviso } from '../ui/Aviso';
+import { MensajeError } from '../ui/Campo';
 import { Icono } from '../ui/Icono';
 import { Adjuntos } from './Adjuntos';
 import { AdultPersonCard } from './AdultPersonCard';
@@ -12,7 +13,7 @@ import type { IdentityView, Journey } from './api';
 import { Asistente, REVISION, ResumenErrores, enfocarCampo, usePasos } from './Asistente';
 import type { Etapa } from './Asistente';
 import { CampoCasilla, CampoCelular, CampoCorreo, CampoOpciones, CampoRelato, CampoSelector, CampoTexto, CamposTerritorio, CamposTrato, Si } from './campos';
-import { Contexto, crearFormulario, useSeleccion } from './estado';
+import { Contexto, crearFormulario, useCampo, useSeleccion } from './estado';
 import type { Formulario } from './estado';
 import { IdentificationControls } from './IdentificationControls';
 import type { IdentificationHandle } from './IdentificationControls';
@@ -29,7 +30,7 @@ interface Captura { capture: AdultCapture; presenter: IdentityView; people: Read
 
 function etapaDe(campo: string): IdEtapa {
   if (['motivo', 'tema', 'consulta-confirmada', 'stats-confirm'].includes(campo)) return 'motivo';
-  if (/^(adult-|email$|telefono$)/.test(campo)) return 'datos';
+  if (/^(adult-|email$|telefono$|contacto$)/.test(campo)) return 'datos';
   return /^(afectad|grupo-|senalado-|relacionado-|identifica-)/.test(campo) ? 'personas' : 'detalles';
 }
 /** Dónde se corrige cada sección del resumen; algunas reúnen respuestas de dos etapas. */
@@ -56,7 +57,7 @@ function crearFormularioAdulto(): Formulario {
       cambios['promocion-region'] = id === 'adult-region' ? valor : previos['adult-region'] || ''; cambios['promocion-commune'] = '';
     }
     return cambios;
-  });
+  }, id => id === 'email' || id === 'telefono' ? ['contacto'] : []);
 }
 const PREFIJOS: Record<RelatedRole, string> = { AFECTADO_NNA: 'afectado', ADULTO_RELACIONADO: 'relacionado', PERSONA_SENALADA: 'senalado' };
 interface Tarjetas { cards: Card[]; secuencia: Record<RelatedRole, number> }
@@ -152,6 +153,16 @@ function Grupo({ indice, disabled, onQuitar }: { indice: string; disabled: boole
     <div className="pareja"><CampoTexto id={`${p}-cantidad`} etiqueta="Cantidad aproximada" inputMode="numeric" /><CampoTexto id={`${p}-edades`} etiqueta="Edades o tramo aproximado" /></div>
     <CamposTerritorio region={`${p}-region`} comuna={`${p}-comuna`} etiquetaRegion="Región del grupo" etiquetaComuna="Comuna del grupo" opcionalRegion="si la sabes" />
   </section>;
+}
+
+/** Basta un medio, y se dice antes de escribir: marcar ambos como opcionales o como obligatorios sería falso. */
+function Contacto() {
+  const { error } = useCampo('contacto');
+  return <div className="grupo" id="contacto" role="group" aria-labelledby="contacto-titulo" aria-describedby={`contacto-ayuda${error ? ' contacto-error' : ''}`}>
+    <div className="grupo-titulo"><h3 id="contacto-titulo">¿Cómo te contactamos?</h3><p id="contacto-ayuda">Necesitamos al menos uno: tu correo electrónico o tu celular.</p></div>
+    <MensajeError id="contacto-error">{error}</MensajeError>
+    <CampoCorreo id="email" etiqueta="Correo electrónico" alternativo falta={!!error} /><CampoCelular id="telefono" etiqueta="Celular" alternativo falta={!!error} />
+  </div>;
 }
 
 interface Props {
@@ -257,7 +268,7 @@ export function AdultFlow({ journey, session, multimedia, port, archivosIniciale
     { id: 'datos', corto: 'Tus datos', titulo: 'Tus datos', bajada: 'Te pediremos solo los que falten.', contenido: <>
       <div className="grupo"><IdentificationControls journey={journey} session={session} identityRef={identidad} onErrores={setDeIdentidad} /></div>
       <div className="grupo"><div className="grupo-titulo"><h3>¿Cómo prefieres que te llamemos?</h3><p>Opcional. No cambia tus datos de identificación.</p></div><CamposTrato prefijo="adult" /></div>
-      <div className="grupo"><div className="grupo-titulo"><h3>Contacto</h3><p>Para escribirte o llamarte sobre tu comunicación.</p></div><CampoCorreo id="email" etiqueta="Correo electrónico" /><CampoCelular id="telefono" etiqueta="Celular" /></div>
+      <Contacto />
       <div className="grupo"><div className="grupo-titulo"><h3>Dónde vives</h3><p>Nos ayuda a orientar tu comunicación.</p></div><CamposTerritorio region="adult-region" comuna="adult-commune" /><CampoTexto id="adult-address" etiqueta="Dirección" opcional="si corresponde" placeholder="Calle, número o una referencia" /></div>
       <Aviso icono="candado"><p><strong>Privacidad:</strong> usaremos tu información para gestionar tu comunicación, según el aviso que aceptaste al ingresar.</p></Aviso>
     </> },

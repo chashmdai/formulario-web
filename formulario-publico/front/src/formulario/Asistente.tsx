@@ -36,11 +36,11 @@ function mostrar(elemento: HTMLElement | null, desdeArriba: boolean) {
   if (desdeArriba) window.scrollTo?.({ top: 0, behavior: 'instant' }); else elemento.scrollIntoView?.({ block: 'start', behavior: 'instant' });
   elemento.focus({ preventScroll: true });
 }
-/** Enfoca un campo por su identificador; en un grupo de alternativas, la primera. */
+/** Enfoca un campo por su identificador; en un grupo, el primero. */
 export function enfocarCampo(id: string) {
   const elemento = document.getElementById(id);
   elemento?.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-  (elemento?.tagName === 'FIELDSET' ? elemento.querySelector<HTMLElement>('input:checked, input') : elemento)?.focus({ preventScroll: true });
+  (elemento?.matches('fieldset, [role=group]') ? elemento.querySelector<HTMLElement>('input:checked, input') : elemento)?.focus({ preventScroll: true });
 }
 /** `intento` cambia cada vez que se pide continuar: solo entonces toma el foco; corregir un campo no interrumpe la escritura. */
 export function ResumenErrores({ errores, intento, alElegir }: { errores: FormErrors; intento: number; alElegir: (id: string) => void }) {

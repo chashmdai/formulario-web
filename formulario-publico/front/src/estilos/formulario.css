@@ -38,6 +38,7 @@
 .opcional { font-weight: 400; color: var(--tinta-2); }
 .ayuda { color: var(--tinta-2); font-size: 1rem; line-height: 1.45; }
 .campo > .ayuda, .opciones > .ayuda { margin-top: 3px; }
+.grupo > .error { margin-top: 0; }
 .error { display: flex; gap: 8px; margin-top: 8px; color: var(--error); font-weight: 600; line-height: 1.35; } .error .icono { margin-top: .02em; }
 .contador { margin-top: 6px; text-align: right; color: var(--tinta-2); font-size: 1rem; font-variant-numeric: tabular-nums; }
 :where(.campo, .combo) :where(input, select, textarea) { width: 100%; min-height: 3.35rem; margin-top: 8px; padding: .72rem 1rem; border: 1.5px solid var(--borde); border-radius: var(--radio); background: var(--papel); color: var(--tinta); font-size: max(1.0625rem, 16px); line-height: 1.4; transition: border-color .12s ease, box-shadow .12s ease; }

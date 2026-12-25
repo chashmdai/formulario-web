@@ -22,6 +22,8 @@ final class ValidacionAdultos {
         choice(c,"motivo",Set.of("consulta","vulneracion","promocion"),true);required(c,"adult-region");geo(c.get("adult-region"),c.get("adult-commune"));
         var email=c.getOrDefault("email","");if(!email.isBlank()&&!ContactosFormulario.correoValido(email))invalid();
         var phone=c.getOrDefault("telefono","");if(!phone.isBlank()&&!ContactosFormulario.celularValido(phone))invalid();
+        // Al menos un medio de contacto válido. Las excepciones de contacto seguro son exclusivas del recorrido NNA.
+        if(email.isBlank()&&phone.isBlank())invalid();
         switch(c.get("motivo")){
             case "consulta"->{
                 if(!datos.personas().isEmpty()||!datos.instituciones().isEmpty())invalid();

@@ -3,9 +3,9 @@ import { adultCapture, adultMaxLength, adultValues, validateAdult, validateCards
 import type { AdultPersonCard } from './adultRules';
 import type { IdentityView } from './api';
 import type { FormValues } from './nnaRules';
-const general=()=>({motivo:'consulta',tema:'general','consulta-confirmada':'true','consulta-general-detalle':'Consulta sintética','adult-region':'13'});
-const promotion=()=>({motivo:'promocion',organizacion:'no',actividad:'Taller',publico:'Adolescentes',relato:'Relato sintético','adult-region':'13','promocion-region':'13','promocion-commune':'Santiago'});
-const violation=()=>({motivo:'vulneracion',riesgo:'no',relacion:'testigo',relato:'Relato sintético','adult-region':'13','hechos-region':'13','hechos-commune':'Santiago'});
+const general=()=>({motivo:'consulta',tema:'general','consulta-confirmada':'true','consulta-general-detalle':'Consulta sintética','adult-region':'13',email:'sintetico@example.test'});
+const promotion=()=>({motivo:'promocion',organizacion:'no',actividad:'Taller',publico:'Adolescentes',relato:'Relato sintético','adult-region':'13','promocion-region':'13','promocion-commune':'Santiago',telefono:'+56912345678'});
+const violation=()=>({motivo:'vulneracion',riesgo:'no',relacion:'testigo',relato:'Relato sintético','adult-region':'13','hechos-region':'13','hechos-commune':'Santiago',email:'sintetico@example.test'});
 const view=(id:string):IdentityView=>({personaId:id,estado:'REVISADO',autenticada:false,runInformado:false,camposFaltantes:['primerNombre','primerApellido'],camposObligatorios:[],valoresDeclarados:{},mensaje:''});
 describe('Reglas de captura adulta trasladadas del mockup',()=>{
   it('distingue paso de motivo y captura completa, y bloquea la ruta de empleo',()=>{
@@ -37,6 +37,13 @@ describe('Reglas de captura adulta trasladadas del mockup',()=>{
     expect(validateAdult(violation())).toEqual({});expect(validateAdult({...violation(),riesgo:''})).toHaveProperty('riesgo');expect(validateAdult({...violation(),relacion:'otro-familiar'})).toHaveProperty('relacion-familiar');
     expect(validateAdult({...violation(),relacion:'otro-familiar','relacion-familiar':'Abuela o abuelo'})).toEqual({});expect(validateAdult({...violation(),email:'invalido',telefono:'123','hechos-region':'13','hechos-commune':'Comuna inventada'})).toHaveProperty('email');
     expect(validateAdult({...violation(),email:'sintetico@example.test',telefono:'+56 9 1234 5678'})).toEqual({});
+  });
+  it.each([general,promotion,violation])('exige al menos un medio de contacto válido (%#)',base=>{
+    const sin:FormValues={...base(),email:'',telefono:''};
+    for(const vacio of [sin,{...sin,email:'   ',telefono:'   '}])expect(validateAdult(vacio)).toEqual({contacto:'Escribe tu correo electrónico o tu celular. Con uno basta.'});
+    expect(validateAdult({...sin,email:'sintetico@example.test'})).toEqual({});expect(validateAdult({...sin,telefono:'+56912345678'})).toEqual({});
+    // Mal escrito: se explica el formato, no que falta. Uno válido no disimula otro inválido.
+    expect(Object.keys(validateAdult({...sin,email:'invalido'}))).toEqual(['email']);expect(Object.keys(validateAdult({...sin,email:'sintetico@example.test',telefono:'+569123'}))).toEqual(['telefono']);
   });
   it.each([
     ['región ausente',undefined,'Santiago',['hechos-region','hechos-commune']],

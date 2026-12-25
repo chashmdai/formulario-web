@@ -17,7 +17,8 @@ export interface Formulario {
 /** Consecuencias de un cambio (por ejemplo, limpiar la comuna al cambiar la región). */
 type Reaccion = (id: string, valor: string, anteriores: FormValues) => Record<string, string>;
 
-export function crearFormulario(reaccion: Reaccion = () => ({})): Formulario {
+/** `resuelve`: problemas de un grupo que quedan atendidos al escribir en uno de sus campos. */
+export function crearFormulario(reaccion: Reaccion = () => ({}), resuelve: (id: string) => string[] = () => []): Formulario {
   let estado: { valores: FormValues; errores: FormErrors } = { valores: {}, errores: {} };
   const oyentes = new Set<() => void>();
   const publicar = (siguiente: typeof estado) => { estado = siguiente; oyentes.forEach(oyente => oyente()); };
@@ -27,7 +28,7 @@ export function crearFormulario(reaccion: Reaccion = () => ({})): Formulario {
     suscribir: oyente => { oyentes.add(oyente); return () => { oyentes.delete(oyente); }; },
     cambiar(id, valor) {
       const cambios = { [id]: valor, ...reaccion(id, valor, estado.valores) };
-      publicar({ valores: { ...estado.valores, ...cambios }, errores: sin(estado.errores, Object.keys(cambios)) });
+      publicar({ valores: { ...estado.valores, ...cambios }, errores: sin(estado.errores, [...Object.keys(cambios), ...resuelve(id)]) });
     },
     transformar: cambio => publicar({ ...estado, valores: cambio(estado.valores) }),
     informar: errores => publicar({ ...estado, errores }),

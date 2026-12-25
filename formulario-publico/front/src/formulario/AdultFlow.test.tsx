@@ -7,6 +7,7 @@ import AdultPage from './AdultPage';
 
 let api: ReturnType<typeof simularApi>;
 beforeEach(() => { api = simularApi({ existe: true, tipo: 'ADULTO_DECLARADO' }); });
+const CORREO = 'sintetico@example.test';
 interface Enviada { campos: Record<string, string>; personas: { personaId: string; detalles: Record<string, string> }[]; instituciones: { nombre: string }[]; adjuntos: string[] }
 const enviada = () => api.envios[0].body as Enviada;
 async function abrir(cu = false) { if (cu) Object.assign(api.estado, { cu: true, tipo: 'ADULTO_CU' }); render(<AdultPage />); await enEtapa('¿En qué podemos ayudarte?'); }
@@ -15,7 +16,7 @@ async function consulta(tema: string) {
 }
 async function identificar() {
   await userEvent.type(porId('adult-run'), '12345678'); await userEvent.type(porId('adult-run-dv'), '5'); await userEvent.click(porId('verify-manual'));
-  await waitFor(() => expect(porId('adult-names')).toBeTruthy()); await userEvent.type(porId('adult-names'), 'NOMBRE'); await userEvent.type(porId('adult-first'), 'APELLIDO'); await userEvent.selectOptions(porId('adult-region'), '13');
+  await waitFor(() => expect(porId('adult-names')).toBeTruthy()); await userEvent.type(porId('adult-names'), 'NOMBRE'); await userEvent.type(porId('adult-first'), 'APELLIDO'); await userEvent.selectOptions(porId('adult-region'), '13'); await userEvent.type(porId('email'), CORREO);
 }
 async function enviar() { await revisar(); await userEvent.click(await enRevision()); await waitFor(() => expect(api.envios).toHaveLength(1)); }
 const faltantes = async () => { const resumen = await screen.findByRole('alert'); await waitFor(() => expect(document.activeElement).toBe(resumen)); return within(resumen).getAllByRole('link').map(a => a.textContent); };
@@ -24,7 +25,7 @@ describe('Recorridos adultos', () => {
   it('consulta general: tres etapas y captura con identidad declarada', async () => {
     await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); expect(screen.getByText('Paso 2 de 4')).toBeTruthy(); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar();
     await enEtapa('Tus datos'); await identificar(); await enviar();
-    expect(enviada()).toEqual({ campos: { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'Consulta sintética', 'adult-region': '13' }, personas: [], instituciones: [], adjuntos: [] });
+    expect(enviada()).toEqual({ campos: { motivo: 'consulta', tema: 'general', 'consulta-confirmada': 'true', 'consulta-general-detalle': 'Consulta sintética', 'adult-region': '13', email: CORREO }, personas: [], instituciones: [], adjuntos: [] });
   });
   it('exige confirmar la orientación antes de avanzar', async () => {
     await abrir(); await userEvent.click(porId('motivo-consulta')); await userEvent.click(porId('tema-general')); await continuar(); expect(await faltantes()).toEqual(['Revisa y confirma la orientación antes de continuar.']);
@@ -33,7 +34,7 @@ describe('Recorridos adultos', () => {
     await abrir(true); await consulta('entrevista'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('entrevista-motivo'), 'Entrevista sintética'); await userEvent.selectOptions(porId('entrevista-rol'), 'otro'); await continuar();
     expect(await faltantes()).toEqual(['Escribe desde qué otro ámbito la solicitas.']); await userEvent.type(porId('entrevista-rol-otro'), 'Perfil sintético'); await continuar(); await enEtapa('Tus datos');
     expect(screen.getByRole('region', { name: 'Datos verificados con ClaveÚnica' }).textContent).toContain('NOMBRE'); expect(screen.queryByRole('textbox', { name: /^Primer nombre/ })).toBeNull(); expect(screen.queryByRole('textbox', { name: /^RUN/ })).toBeNull();
-    await userEvent.selectOptions(porId('adult-region'), '13'); await enviar(); expect(enviada().campos['entrevista-rol-otro']).toBe('Perfil sintético'); expect(JSON.stringify(enviada())).not.toContain('NOMBRE');
+    await userEvent.selectOptions(porId('adult-region'), '13'); await userEvent.type(porId('telefono'), '12345678'); await enviar(); expect(enviada().campos['entrevista-rol-otro']).toBe('Perfil sintético'); expect(JSON.stringify(enviada())).not.toContain('NOMBRE');
   });
   it('estadísticas se habilita solo tras revisar fuentes y orientación, y no pide relato', async () => {
     await abrir(); await consulta('estadisticas'); await continuar(); expect(await faltantes()).toEqual(['Confirma que revisaste el material disponible.']);
@@ -77,10 +78,18 @@ describe('Recorridos adultos', () => {
     await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar(); await enEtapa('Tus datos'); await identificar(); await userEvent.type(porId('telefono'), '12345678'); await userEvent.type(porId('email'), 'usuario@@correo.algo');
     await revisar(); expect(await screen.findByRole('link', { name: 'Revisa el formato del correo electrónico.' })).toBeTruthy(); await listo(); await userEvent.clear(porId('email')); await userEvent.type(porId('email'), 'Usuario+Alias@sub.correo.algo'); await enviar(); expect(enviada().campos).toMatchObject({ telefono: '+56912345678', email: 'Usuario+Alias@sub.correo.algo' });
   });
+  it.each([false, true])('exige un correo o un celular, enfoca el grupo y basta con uno (ClaveÚnica: %s)', async cu => {
+    await abrir(cu); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar(); await enEtapa('Tus datos');
+    if (cu) await userEvent.selectOptions(porId('adult-region'), '13'); else { await identificar(); await userEvent.clear(porId('email')); }
+    const grupo = screen.getByRole('group', { name: '¿Cómo te contactamos?' }); expect(grupo.textContent).toContain('Necesitamos al menos uno'); expect(grupo.textContent).not.toContain('opcional');
+    await revisar(); const mensaje = 'Escribe tu correo electrónico o tu celular. Con uno basta.'; expect(await faltantes()).toEqual([mensaje]); await userEvent.click(screen.getByRole('link', { name: mensaje })); await waitFor(() => expect(document.activeElement).toBe(porId('email')));
+    expect(porId('email').getAttribute('aria-invalid')).toBe('true'); await userEvent.type(porId('telefono'), '12345678'); expect(screen.queryByText(mensaje)).toBeNull(); expect(porId('email').getAttribute('aria-invalid')).toBe('false'); await revisar(); await enRevision(); expect(screen.getByRole('region', { name: 'Contacto' }).textContent).toContain('+56 9 1234 5678');
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar comunicación' })); await waitFor(() => expect(api.envios).toHaveLength(1)); expect(enviada().campos).toMatchObject({ telefono: '+56912345678' }); expect(enviada().campos).not.toHaveProperty('email');
+  });
   it('persona extranjera sin RUN completa su documento declarado y preferencias separadas', async () => {
     await abrir(); await consulta('general'); await continuar(); await enEtapa('Cuéntanos qué necesitas'); await userEvent.type(porId('consulta-general-detalle'), 'Consulta sintética'); await continuar(); await enEtapa('Tus datos'); await userEvent.click(screen.getByRole('radio', { name: /extranjera sin RUN/ }));
     await userEvent.type(await screen.findByRole('textbox', { name: /^Primer nombre/ }), 'NOMBRE'); await userEvent.type(screen.getByRole('textbox', { name: /^Primer apellido/ }), 'APELLIDO'); await userEvent.type(screen.getByRole('combobox', { name: /^Nacionalidad/ }), 'perú'); await userEvent.click(screen.getByRole('option', { name: 'Perú' }));
-    await userEvent.selectOptions(porId('adult-document-kind'), 'PASAPORTE'); await userEvent.type(porId('adult-document-number'), 'AB/123-X'); await userEvent.type(porId('adult-preferred'), 'PREFERIDO'); await userEvent.selectOptions(porId('adult-treatment'), 'elle'); await userEvent.selectOptions(porId('adult-region'), '13');
+    await userEvent.selectOptions(porId('adult-document-kind'), 'PASAPORTE'); await userEvent.type(porId('adult-document-number'), 'AB/123-X'); await userEvent.type(porId('adult-preferred'), 'PREFERIDO'); await userEvent.selectOptions(porId('adult-treatment'), 'elle'); await userEvent.selectOptions(porId('adult-region'), '13'); await userEvent.type(porId('email'), CORREO);
     expect(screen.queryByRole('textbox', { name: /^RUN/ })).toBeNull(); await enviar(); expect(api.personas.get('presentador-adulto')).toMatchObject({ autenticada: false, runInformado: false, valoresDeclarados: { tipoDocumento: 'PASAPORTE', numeroDocumento: 'AB/123-X', primerNombre: 'NOMBRE', nacionalidad: 'Perú' } });
     expect(enviada().campos).toMatchObject({ 'adult-preferred': 'PREFERIDO', 'adult-treatment': 'elle' }); expect(api.posts(/personas\/presentador-adulto\/identificacion$/)).toHaveLength(0);
   });
